@@ -105,8 +105,13 @@ export function pointfinderSpecies(text) {
   return new Set(pick.map(s => s.folder)).size === 1 ? pick[0].folder : null;
 }
 
-// The species PointFinder covers, for the input page's note.
+// The species PointFinder covers, for the input page's note and autocomplete.
 export const POINTFINDER_COVERS = 'Campylobacter, E. coli and Shigella, Enterococcus faecalis and faecium, H. pylori, the K. pneumoniae complex, M. tuberculosis, N. gonorrhoeae, Salmonella and S. aureus';
+export const POINTFINDER_SPECIES_NAMES = [
+  'Campylobacter jejuni', 'Campylobacter coli', 'Enterococcus faecalis', 'Enterococcus faecium',
+  'Escherichia coli', 'Helicobacter pylori', 'Klebsiella pneumoniae', 'Mycobacterium tuberculosis',
+  'Neisseria gonorrhoeae', 'Salmonella enterica', 'Staphylococcus aureus',
+];
 
 // ── Files ──
 
@@ -626,9 +631,10 @@ function evalCodon(row, t, view, minDepth, mode) {
   if (aa !== row.ref && row.alts.includes(aa)) return { status: 'hit', alt: aa, depth, share, aa, read, codon: `${refCodon.toLowerCase()}>${codon.toLowerCase()}` };
   // A minority of the reads with an allowed change, read base by base (a
   // single-base change; reads are not phased within a codon in the matrix),
-  // where most reads carry the reference codon: a base the reads share with
-  // another codon (ATC, Ile, against TCC) is not a minority of TTC (Phe).
-  const minority = codon === refCodon ? minorityCodon(row, t, view, i, refCodon, mode) : null;
+  // where most reads carry the wild-type amino acid (including synonymous
+  // wild-type codons): a base the reads share with another non-WT codon
+  // (ATC, Ile, against TCC) is not a minority of TTC (Phe).
+  const minority = aa === row.ref ? minorityCodon(row, t, view, i, codon, mode) : null;
   if (minority) return { status: 'minority', ...minority, aa, read };
   if (aa !== row.ref) return { status: 'other', change: `${row.ref}${row.pos}${aa}`, depth, share, aa, read };
   return { status: 'wildtype', depth, share, aa, read };

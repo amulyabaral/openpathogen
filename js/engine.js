@@ -6,7 +6,7 @@
  * fastp/fastp32.*), which addresses at most 4 GB and runs fewer threads.
  * Both need cross-origin isolation for their threads.
  *
- * ?engine=wasm32 forces the fallback build, for testing it on desktop.
+ * ?engine=wasm32 or ?engine=wasm64 forces a specific build for testing.
  */
 
 function hasMemory64() {
@@ -30,15 +30,35 @@ function forced() {
   }
 }
 
-export const ENGINE_FORCED = forced() === 'wasm32';
-export const ENGINE = ENGINE_FORCED || !hasMemory64() ? 'wasm32' : 'wasm64';
+const FORCED_PARAM = forced();
+export const ENGINE_FORCED = FORCED_PARAM === 'wasm32' || FORCED_PARAM === 'wasm64';
+const HAS_MEM64 = hasMemory64();
+export const ENGINE = FORCED_PARAM === 'wasm32' || !HAS_MEM64 ? 'wasm32' : 'wasm64';
 
-// KMA threads per run. The wasm32 build caps them at 4: it is what phones
-// and Safari run, and each thread is a worker holding its own engine instance.
-export function threadCount() {
+// Up to this compressed input size, wasm32 comfortably fits in 4 GB linear
+// memory (KMA streams intermediates through a 16 MiB ring buffer) and runs
+// ~10% faster in V8 by avoiding Memory64 bounds-check overhead and spawning
+// fewer pthread workers.
+export const WASM32_FAST_MAX_BYTES = 512 * 1024 * 1024;
+
+export function pickKmaEngine(inputBytes = 0) {
+  if (ENGINE === 'wasm32' || FORCED_PARAM === 'wasm64') return ENGINE;
+  return inputBytes > 0 && inputBytes <= WASM32_FAST_MAX_BYTES ? 'wasm32' : 'wasm64';
+}
+
+// KMA threads per worker. Divides cores across concurrent database workers.
+// Illumina runs hit single-threaded gzip limits around 4 threads, so capping
+// Illumina workers at 4 avoids excess pthread startup and contention; Nanopore
+// long reads are alignment-bound and scale well across all available cores
+// (capped at 10 on Memory64 to stay well within KMA's pthread pool).
+export function threadCount(concurrency = 1, { nanopore = false } = {}) {
   if (!self.crossOriginIsolated) return 1;
   const cores = navigator.hardwareConcurrency || 4;
-  return ENGINE === 'wasm32' ? Math.min(cores, 4) : cores;
+  const perWorker = Math.max(1, Math.floor(cores / Math.max(1, concurrency)));
+  const cap = concurrency === 1
+    ? (nanopore && ENGINE === 'wasm64' ? 10 : 4)
+    : 4;
+  return Math.min(perWorker, cap);
 }
 
 // Above this much input the wasm32 build may run out of memory (it has at

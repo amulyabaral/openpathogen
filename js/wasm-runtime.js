@@ -1,7 +1,7 @@
-import { getCachedDBFile, cacheDBFile, deleteDBFile } from './db.js';
+import { getCachedDBFile, cacheDBFile, deleteDBFile, getCachedDBKeys } from './db.js';
 import { fetchAssetWithProgress } from './assets.js';
 import { verifyPinned } from './integrity.js';
-import { ENGINE, ENGINE_FORCED, threadCount } from './engine.js';
+import { ENGINE, ENGINE_FORCED, pickKmaEngine, threadCount } from './engine.js';
 import { kmaIdentityFloor } from './thresholds.js';
 
 const DATABASES = {
@@ -50,7 +50,8 @@ export async function initWasm() {
     throw new Error('Web Workers are unavailable in this browser.');
   }
   if (self.crossOriginIsolated) {
-    const threads = `up to ${threadCount()} thread${threadCount() === 1 ? '' : 's'}`;
+    const maxT = threadCount(1, { nanopore: ENGINE === 'wasm64' });
+    const threads = `up to ${maxT} thread${maxT === 1 ? '' : 's'}`;
     log(ENGINE === 'wasm64'
       ? `Ready. Memory64 build, ${threads}`
       : `Ready. 32-bit build (${ENGINE_FORCED ? 'forced by ?engine=wasm32' : 'this browser has no WebAssembly Memory64'}), ${threads}`, 'ok');
@@ -79,14 +80,19 @@ const DB_SHORT_NAMES = {
 // to the run worker, so we always re-read from the IndexedDB cache rather than
 // holding hundreds of MB resident on the main thread.
 
+// Remember whether same-origin database/ indexes exist (true in local dev,
+// false on Cloudflare Pages where Zenodo serves them) so we don't pay
+// repeated 404/SPA-fallback round-trips for every file of every database.
+let sameOriginIndexesAvailable = null;
+
 async function fetchDbFile(db, ext, onProgress) {
   const path = db.prefix + ext;
   let data = await getCachedDBFile(path);
   if (data && data.length) {
     try {
-      // Cached bytes are re-verified once per session; a mismatch (e.g. from
-      // an older, differently-built index cached under the same path) evicts
-      // the entry and falls through to a fresh download.
+      // Cached bytes are re-verified on load; a mismatch (e.g. from an older,
+      // differently-built index cached under the same path) evicts the entry
+      // and falls through to a fresh download.
       await verifyPinned(path, data);
       return { data, fromCache: true };
     } catch (err) {
@@ -94,19 +100,28 @@ async function fetchDbFile(db, ext, onProgress) {
       try { await deleteDBFile(path); } catch (_) { /* best-effort eviction */ }
     }
   }
-  try {
-    data = await fetchAssetWithProgress(path, 0, onProgress);
-  } catch (err) {
-    // Only the indexes in the Zenodo record have a copy there; the others
-    // (PointFinder's, a few hundred KB) are served by this site alone.
-    const remote = DB_SHORT_NAMES[db.shortName];
-    if (!INDEX_BASE || !remote || db.sameOriginOnly) throw err;
-    data = await fetchAssetWithProgress(INDEX_BASE + remote + ext + '/content', 0, onProgress);
+  const remote = DB_SHORT_NAMES[db.shortName];
+  const hasRemote = !!(INDEX_BASE && remote && !db.sameOriginOnly);
+  if (!hasRemote || sameOriginIndexesAvailable !== false) {
+    try {
+      // When a remote INDEX_BASE is configured, production does not ship
+      // chunked database files same-origin, so skip the extra .part00 probe.
+      data = await fetchAssetWithProgress(path, 0, onProgress, { chunked: !hasRemote });
+      if (hasRemote) sameOriginIndexesAvailable = true;
+    } catch (err) {
+      if (!hasRemote) throw err;
+      sameOriginIndexesAvailable = false;
+      data = await fetchAssetWithProgress(INDEX_BASE + remote + ext + '/content', 0, onProgress, { chunked: false });
+    }
+  } else {
+    data = await fetchAssetWithProgress(INDEX_BASE + remote + ext + '/content', 0, onProgress, { chunked: false });
   }
   // Verify before use: a mismatch throws and the file is never cached, so a
   // corrupted or tampered download cannot change gene calls.
   await verifyPinned(path, data);
-  if (data.length) await cacheDBFile(path, data); // never cache a failed (empty) load
+  if (data.length) {
+    try { await cacheDBFile(path, data); } catch (_) { /* non-fatal if storage is full */ }
+  }
   return { data, fromCache: false };
 }
 
@@ -117,13 +132,13 @@ const storedExt = (db, ext) => (db.gzipped?.includes(ext) ? ext + '.gz' : ext);
 
 async function loadDatabaseBytes(db) {
   log(`Loading ${db.displayName}...`, 'info');
-  const bytesByExt = {};
-  for (const ext of DB_FILES) {
+  const entries = await Promise.all(DB_FILES.map(async (ext) => {
     const stored = storedExt(db, ext);
     const { data, fromCache } = await fetchDbFile(db, stored);
     log(`${db.prefix + stored}${fromCache ? ' (cached)' : ` (${formatBytes(data.length)})`}`, 'info');
-    bytesByExt[ext] = stored === ext ? data : globalThis.fflate.gunzipSync(data);
-  }
+    return [ext, stored === ext ? data : globalThis.fflate.gunzipSync(data)];
+  }));
+  const bytesByExt = Object.fromEntries(entries);
   log(`${db.displayName} ready`, 'ok');
   return bytesByExt;
 }
@@ -138,29 +153,36 @@ function databaseOf(keyOrDb) {
   return DATABASES[keyOrDb] || null;
 }
 
-export async function isDatabaseCached(key) {
+export async function isDatabaseCached(key, cachedKeys = null) {
   const db = databaseOf(key);
   if (!db) return false;
-  for (const ext of DB_FILES) {
-    const data = await getCachedDBFile(db.prefix + storedExt(db, ext));
-    if (!data || !data.length) return false;
-  }
-  return true;
+  const keys = cachedKeys || await getCachedDBKeys();
+  return DB_FILES.every(ext => keys.has(db.prefix + storedExt(db, ext)));
 }
 
-// Downloads and caches every file of a database ahead of a run. onProgress is
-// called with (bytesGot, bytesTotal) of the file currently transferring, and
-// onFile with (index, total) as each file starts.
+// Downloads and caches every file of a database ahead of a run. Files fetch
+// concurrently, summing byte progress across all four files.
 export async function preloadDatabase(key, onProgress, onFile) {
   const db = databaseOf(key);
   if (!db) throw new Error(`Unknown database: ${key}`);
   log(`Preloading ${db.displayName}...`, 'info');
-  for (let i = 0; i < DB_FILES.length; i++) {
-    onFile?.(i, DB_FILES.length);
-    const stored = storedExt(db, DB_FILES[i]);
-    const { data, fromCache } = await fetchDbFile(db, stored, onProgress);
+  const gotBy = new Float64Array(DB_FILES.length);
+  const totBy = new Float64Array(DB_FILES.length);
+  let finished = 0;
+  onFile?.(0, DB_FILES.length);
+  await Promise.all(DB_FILES.map(async (ext, i) => {
+    const stored = storedExt(db, ext);
+    const { data, fromCache } = await fetchDbFile(db, stored, (got, total) => {
+      gotBy[i] = got;
+      if (total > 0) totBy[i] = total;
+      let sumGot = 0, sumTot = 0;
+      for (let k = 0; k < DB_FILES.length; k++) { sumGot += gotBy[k]; sumTot += totBy[k]; }
+      onProgress?.(sumGot, sumTot);
+    });
+    finished++;
+    onFile?.(Math.min(finished, DB_FILES.length - 1), DB_FILES.length);
     log(`${db.prefix + stored}${fromCache ? ' (cached)' : ` (${formatBytes(data.length)})`}`, 'info');
-  }
+  }));
   log(`${db.displayName} preloaded`, 'ok');
 }
 
@@ -211,7 +233,9 @@ export async function runAnalysis(files, dbKey, config = {}) {
     log(`Queued ${entry.originalName || entry.safeName} (${formatBytes(entry.file.size)})`, 'info');
   }
 
-  const threads = threadCount();
+  const totalInputBytes = files.reduce((n, f) => n + (f?.size || 0), 0);
+  const kmaEngine = pickKmaEngine(totalInputBytes);
+  const threads = config.threads || threadCount(1, { nanopore: !!config.nanopore });
   const args = [];
   if (sample.type === 'paired') {
     args.push('-ipe', inputPaths.join(' '));
@@ -239,7 +263,7 @@ export async function runAnalysis(files, dbKey, config = {}) {
   log(`KMA alignment in progress (${threads} thread${threads === 1 ? '' : 's'})...`, 'progress');
 
   const t0 = performance.now();
-  const result = await runInWorker({ mkdirs, writes, inputFiles, args: argsStr, outputs, engine: ENGINE, threads }, transfer);
+  const result = await runInWorker({ mkdirs, writes, inputFiles, args: argsStr, outputs, engine: kmaEngine, threads }, transfer);
   const elapsed = ((performance.now() - t0) / 1000).toFixed(2);
 
   if (result.exitCode === 0) {

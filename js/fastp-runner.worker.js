@@ -3,34 +3,23 @@
  * worker so it can importScripts() the Emscripten glue, like the KMA runner.
  *
  * Job: { type: 'run', files: [File, File?], paired: bool, nanopore: bool,
- *        options?: object, engine?: 'wasm64' | 'wasm32' }
+ *        options?: object, engine?: 'wasm64' | 'wasm32', threads?: number }
  * Posts:
  *   { type:'log', text }                     progress lines
  *   { type:'done', report, reads:[File...], html, paired }  on success
  *   { type:'error', message }                on failure
  *
- * options (all optional; the UI in index.html shows and pre-fills defaults):
- *   adapterTrim       false → --disable_adapter_trimming
- *   adapterR1/R2      custom adapter sequences (IUPAC); blank = auto
- *   qualityFilter     false → --disable_quality_filtering; otherwise filters
- *                     with qualifiedPhred (15), unqualifiedPercent (40),
- *                     nBaseLimit (5) — fastp's own defaults
- *   lengthFilter      false → --disable_length_filtering; otherwise filters
- *                     with minLength (15) and maxLength (0 = unlimited)
- *   polyG             'auto' (fastp decides) | 'on' | 'off'
- *   correction        paired-only overlap base correction (fastp: off)
- *
- * The whole sample is processed — the old 400k-read cap of the sequential
- * wasm32 build is gone. Filtered reads come back as gzip File objects (fastp
- * gzips outputs whose names end in .gz) so the (already battle-tested) KMA
- * runner can stream them straight into its own worker unchanged.
+ * In Nanopore mode, fastp runs stats-only (no --out1, no trimming, no
+ * filtering, no duplication bitmap) using up to 4 threads (deterministic
+ * when no output FASTQ is written), avoiding redundant re-compression of
+ * huge long-read files and saving >2 GB peak memory.
  */
 
 // ?v= busts caches when the build changes (old glue + new wasm must not mix)
 const FASTP_BUILD = 'wasm32a';
 const FASTP_DIR_URL = new URL('../fastp/', self.location.href).href;
 
-const post = (msg, transfer) => self.postMessage(msg, transfer || []);
+const post = (msg) => self.postMessage(msg);
 
 let modulePromise = null;
 
@@ -80,6 +69,13 @@ function loadModule(engine) {
   return modulePromise;
 }
 
+// Detect gzip by magic bytes (1f 8b), not just file extension, because fastp
+// only gz-opens paths ending in .gz.
+async function isGzip(file) {
+  const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+  return head.length >= 2 && head[0] === 0x1f && head[1] === 0x8b;
+}
+
 // Stream a File into MEMFS with preallocation (same rationale as the KMA
 // runner: avoids the grow-and-copy memory spike on big inputs).
 async function writeFileStreamed(FS, path, file) {
@@ -113,28 +109,35 @@ function clampInt(v, fallback, lo, hi) {
   return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback;
 }
 
-function buildArgs(inNames, outNames, options, { paired, nanopore }) {
+function buildArgs(inNames, outNames, options, { paired, nanopore, threads }) {
   const o = options || {};
   const args = ['--in1', inNames[0]];
   if (paired) args.push('--in2', inNames[1]);
+
+  if (nanopore) {
+    // fastp is Illumina-oriented; for ONT we only want statistics without
+    // trimming, dropping reads, evaluating Illumina duplication, or wasting
+    // time/RAM re-gzipping an untouched output FASTQ. Without --out1, multiple
+    // consumer threads produce identical summary statistics (pool fits <= 4).
+    const ontThreads = clampInt(threads, 4, 1, 4);
+    args.push(
+      '--json', '/out/report.json', '--html', '/out/report.html',
+      '--thread', String(ontThreads),
+      '--disable_adapter_trimming', '--disable_quality_filtering',
+      '--disable_length_filtering', '--disable_trim_poly_g',
+      '--dont_eval_duplication',
+    );
+    return args;
+  }
+
   args.push('--out1', outNames[0]);
   if (paired) args.push('--out2', outNames[1]);
   args.push(
     '--json', '/out/report.json', '--html', '/out/report.html',
-    // Single-threaded on purpose: with >1 consumer thread fastp's filtered
-    // output ordering (and thus its bytes) is nondeterministic, and the
-    // proxied MEMFS writes serialise on the runtime thread anyway, so threads
-    // buy no wall-clock win in the browser. --thread 1 keeps every run
-    // byte-reproducible — the native-vs-WASM validation standard.
+    // Single-threaded on purpose when writing filtered FASTQs: with >1
+    // consumer thread fastp's output read order is nondeterministic, and
+    // proxied MEMFS writes serialise on the runtime thread anyway.
     '--thread', '1');
-
-  if (nanopore) {
-    // fastp is Illumina-oriented; for ONT we only want honest statistics,
-    // not trimming — pass reads through untouched. User options don't apply.
-    args.push('--disable_adapter_trimming', '--disable_quality_filtering',
-              '--disable_trim_poly_g');
-    return args;
-  }
 
   // ── Adapter trimming ──
   if (o.adapterTrim === false) {
@@ -193,7 +196,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function runFastp(Module, args) {
   Module.ccall('fastp_run', 'number', ['string'], [args.join(' ')]);
   for (;;) {
-    await sleep(100);
+    await sleep(25);
     const state = (() => {
       try { return Module.ccall('fastp_state', 'number'); } catch (_) { return 2; }
     })();
@@ -213,20 +216,20 @@ self.onmessage = async (e) => {
     }
 
     const paired = !!job.paired && job.files.length === 2;
+    const nanopore = !!job.nanopore;
+    const gzFlags = await Promise.all(job.files.map(isGzip));
+    const inNames = [];
     for (let i = 0; i < job.files.length; i++) {
-      // fastp only gz-opens paths ending in .gz — match the staged name to
-      // whether the incoming bytes are actually gzip
-      const gz = /\.gz$/i.test(job.files[i].name || '') || /\.gz$/i.test(job.files[i].type || '');
-      await writeFileStreamed(FS, `/in/r${i + 1}.fastq${gz ? '.gz' : ''}`, job.files[i]);
+      const staged = `/in/r${i + 1}.fastq${gzFlags[i] ? '.gz' : ''}`;
+      inNames.push(staged);
+      await writeFileStreamed(FS, staged, job.files[i]);
     }
-    const inNames = job.files.map((f, i) =>
-      `/in/r${i + 1}.fastq${/\.gz$/i.test(f.name || '') ? '.gz' : ''}`);
     // .gz names → fastp writes gzipped outputs, keeping full-sample output
-    // memory manageable in MEMFS
+    // memory manageable in MEMFS (unused in Nanopore stats-only mode).
     const outNames = paired ? ['/out/filtered_1.fastq.gz', '/out/filtered_2.fastq.gz']
                             : ['/out/filtered.fastq.gz'];
 
-    const args = buildArgs(inNames, outNames, job.options, { paired, nanopore: !!job.nanopore });
+    const args = buildArgs(inNames, outNames, job.options, { paired, nanopore, threads: job.threads });
 
     post({ type: 'log', text: `$ fastp ${args.join(' ')}` });
     const exitCode = await runFastp(Module, args);
@@ -236,15 +239,15 @@ self.onmessage = async (e) => {
     const report = JSON.parse(reportRaw);
 
     const reads = [];
-    const transfer = [];
-    for (const name of outNames) {
-      let data;
-      try {
-        data = FS.readFile('/out/' + name.split('/').pop());
-      } catch (_) { continue; }
-      if (!data || !data.length) continue;
-      reads.push(new File([data], name.split('/').pop(), { type: 'application/gzip' }));
-      transfer.push(data.buffer);
+    if (!nanopore) {
+      for (const name of outNames) {
+        let data;
+        try {
+          data = FS.readFile('/out/' + name.split('/').pop());
+        } catch (_) { continue; }
+        if (!data || !data.length) continue;
+        reads.push(new File([data], name.split('/').pop(), { type: 'application/gzip' }));
+      }
     }
 
     let html = null;
@@ -252,7 +255,7 @@ self.onmessage = async (e) => {
       html = FS.readFile('/out/report.html', { encoding: 'utf8' });
     } catch (_) { /* optional */ }
 
-    post({ type: 'done', report, reads, html, paired }, transfer);
+    post({ type: 'done', report, reads, html, paired });
   } catch (err) {
     post({ type: 'error', message: (err && err.message) || String(err) });
   }

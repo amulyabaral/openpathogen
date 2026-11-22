@@ -359,20 +359,31 @@ export function mixedSites(m, nanopore, skip = null) {
 // Global alignment of two template sequences within a band (sister alleles
 // differ by substitutions and a few indels). Returns map[i] = position in b
 // aligned to position i of a, or -1, and the identity over aligned columns.
+// Memoized across identical template pairs (e.g. multi-copy rRNA genes in
+// PointFinder) and uses Int32Array scores (half the memory of Float64Array).
+const alignCache = new Map();
+
 export function alignTemplates(a, b) {
+  const cacheKey = a.length + ':' + b.length + ':' + a + '\x00' + b;
+  if (alignCache.has(cacheKey)) return alignCache.get(cacheKey);
+  const store = (res) => {
+    if (alignCache.size >= 200) alignCache.clear();
+    alignCache.set(cacheKey, res);
+    return res;
+  };
   if (a.length === b.length) {
     let same = 0;
     for (let i = 0; i < a.length; i++) if (a[i] === b[i]) same++;
     if (same / a.length >= EVIDENCE.sisterIdentity) {
-      return { map: Int32Array.from({ length: a.length }, (_, i) => i), identity: same / a.length, aligned: a.length };
+      return store({ map: Int32Array.from({ length: a.length }, (_, i) => i), identity: same / a.length, aligned: a.length });
     }
   }
   const n = a.length, m = b.length;
   const band = Math.abs(n - m) + 64;
-  if (n * (2 * band + 1) > 4e7) return null;
+  if (n * (2 * band + 1) > 4e7) return store(null);
   const W = 2 * band + 1;
-  const NEG = -1e9;
-  const score = new Float64Array((n + 1) * W).fill(NEG);
+  const NEG = -1e9 | 0;
+  const score = new Int32Array((n + 1) * W).fill(NEG);
   const move = new Uint8Array((n + 1) * W); // 1 diagonal, 2 up (gap in b), 3 left (gap in a)
   const diag = (i) => Math.round(i * m / Math.max(1, n));
   const at = (i, j) => { const k = j - diag(i) + band; return k >= 0 && k < W ? i * W + k : -1; };
@@ -399,7 +410,7 @@ export function alignTemplates(a, b) {
       move[k] = mv;
     }
   }
-  if (at(n, m) < 0 || score[at(n, m)] <= NEG) return null;
+  if (at(n, m) < 0 || score[at(n, m)] <= NEG) return store(null);
   const map = new Int32Array(n).fill(-1);
   let i = n, j = m, same = 0, cols = 0;
   while (i > 0 || j > 0) {
@@ -409,7 +420,7 @@ export function alignTemplates(a, b) {
     else j--;
     cols++;
   }
-  return { map, identity: cols ? same / cols : 0, aligned: map.reduce((x, v) => x + (v >= 0 ? 1 : 0), 0) };
+  return store({ map, identity: cols ? same / cols : 0, aligned: map.reduce((x, v) => x + (v >= 0 ? 1 : 0), 0) });
 }
 
 // ── One gene: a template, or sister templates whose reads are pooled ──

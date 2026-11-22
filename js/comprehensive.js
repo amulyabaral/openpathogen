@@ -7,7 +7,7 @@
  */
 
 import { runAnalysis } from './wasm-runtime.js';
-import { ENGINE } from './engine.js';
+import { ENGINE, threadCount } from './engine.js';
 import { removeHumanReads, HOST_INDEX, HOST_THRESHOLDS } from './host.js';
 import { normaliseThresholds } from './thresholds.js';
 import {
@@ -24,7 +24,7 @@ export const COMPREHENSIVE_DBS = [
 
 export function runFastp(files, { paired, nanopore, options } = {}) {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./fastp-runner.worker.js?v=wasm32a', import.meta.url));
+    const worker = new Worker(new URL('./fastp-runner.worker.js?v=wasm32b', import.meta.url));
     worker.onmessage = (e) => {
       const m = e.data;
       if (m.type === 'log') {
@@ -41,7 +41,8 @@ export function runFastp(files, { paired, nanopore, options } = {}) {
       worker.terminate();
       reject(new Error(err.message || 'fastp worker crashed'));
     };
-    worker.postMessage({ type: 'run', files, paired, nanopore, options, engine: ENGINE });
+    const threads = nanopore ? threadCount(1) : 1;
+    worker.postMessage({ type: 'run', files, paired, nanopore, options, engine: ENGINE, threads });
   });
 }
 
@@ -121,18 +122,62 @@ export async function runComprehensive(files, readType, {
   }
 
   // ── Gene databases on the (optionally filtered) reads ──
+  // On Illumina reads, KMA's single-threaded gzip decompression is the
+  // primary bottleneck on AMR/VF databases, leaving most CPU cores idle
+  // during a single run. On Memory64 desktop browsers with enough cores and
+  // memory headroom, running 2–3 databases concurrently cuts multi-database
+  // wall time roughly in half. Large Nanopore runs are alignment-bound (they
+  // already saturate all CPU cores in one worker), so running them one at a
+  // time with full threads avoids doubling peak memory and cache contention.
+  const inputBytes = analysisFiles.reduce((n, f) => n + (f?.size || 0), 0);
+  const cores = navigator.hardwareConcurrency || 4;
+  const memGB = navigator.deviceMemory || 8;
+  let concurrency = 1;
+  if (ENGINE === 'wasm64' && dbs.length >= 2 && cores >= 4 && memGB >= 4) {
+    if (inputBytes <= 150 * 1024 * 1024) {
+      concurrency = Math.min(dbs.length, Math.max(2, Math.floor(cores / 3)), 3);
+    } else if (!nanopore && inputBytes <= 1500 * 1024 * 1024) {
+      concurrency = Math.min(dbs.length, 2);
+    }
+  }
   const config = {
     thresholds: normaliseThresholds(thresholds),
     nanopore,
+    threads: threadCount(concurrency, { nanopore }),
   };
-  const results = [];
-  for (const db of dbs) {
-    step(db.label + '…');
-    if (db.key === 'pointfinder') {
-      results.push(await runPointFinder(analysisFiles, pointFolder, config, log));
-    } else {
-      results.push(await runAnalysis(analysisFiles, db.key, config));
+  const results = new Array(dbs.length);
+  const runOne = (db) => (db.key === 'pointfinder'
+    ? runPointFinder(analysisFiles, pointFolder, config, log)
+    : runAnalysis(analysisFiles, db.key, config));
+
+  if (concurrency === 1) {
+    for (let i = 0; i < dbs.length; i++) {
+      step(dbs[i].label + '…');
+      results[i] = await runOne(dbs[i]);
     }
+  } else {
+    let next = 0;
+    const active = new Set();
+    const updateStatus = () => {
+      if (active.size) onProgress?.(`Screening ${[...active].join(' + ')}…`);
+    };
+    const worker = async () => {
+      for (;;) {
+        const i = next++;
+        if (i >= dbs.length) return;
+        const db = dbs[i];
+        active.add(db.label);
+        step(db.label + '…');
+        updateStatus();
+        try {
+          results[i] = await runOne(db);
+        } finally {
+          active.delete(db.label);
+          updateStatus();
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: concurrency }, worker));
   }
   onStep?.(total, total, 'Done');
   return { qc, qcHtml, qcReads, host, usedFiltered: analysisFiles !== files, results };

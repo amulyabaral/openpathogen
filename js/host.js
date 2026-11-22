@@ -8,7 +8,7 @@
  * the kept reads come back, gzipped.
  */
 
-import { getCachedDBFile, cacheDBFile, deleteDBFile } from './db.js';
+import { getCachedDBFile, cacheDBFile, deleteDBFile, hasCachedDBFile } from './db.js';
 import { fetchAssetWithProgress } from './assets.js';
 import { verifyPinned } from './integrity.js';
 
@@ -29,8 +29,7 @@ const HOST_INDEX_URL = '';
 export const HOST_THRESHOLDS = { absThreshold: 2, relThreshold: 0.01 };
 
 export async function isHostIndexCached() {
-  const data = await getCachedDBFile(HOST_INDEX.path);
-  return !!(data && data.length);
+  return hasCachedDBFile(HOST_INDEX.path);
 }
 
 // The index bytes, from the cache or the network. onProgress(got, total)

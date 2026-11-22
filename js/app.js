@@ -1,6 +1,6 @@
 import { initWasm, setLogCallback, formatBytes, isDatabaseCached, preloadDatabase } from './wasm-runtime.js';
 import { loadPhenotypesDB, parseResFile } from './resfinder-db.js';
-import { cacheDBFile, getCachedDBFile, clearDBCache } from './db.js';
+import { cacheDBFile, getCachedDBFile, getCachedDBKeys, clearDBCache } from './db.js';
 import { openGeneViewer } from './gene-view.js';
 import { fetchAssetWithProgress } from './assets.js';
 import { lookupRun } from './fetch-run.js';
@@ -16,7 +16,7 @@ import { hamronizeResults, toTsv as hamronizedTsv, toJson as hamronizedJson } fr
 import { classifyResult, partialPhrase } from './hits.js';
 import {
   pointfinderSpecies, loadPointFinderManifest, loadCatalogue, pointfinderDatabase, POINTFINDER_COVERS,
-  pointfinderTsv, pointfinderPositionsTsv, POINT_CALL, listedAt,
+  POINTFINDER_SPECIES_NAMES, pointfinderTsv, pointfinderPositionsTsv, POINT_CALL, listedAt,
 } from './pointfinder.js';
 
 // This build, for the hAMRonization analysis_software_version: the ?v= of
@@ -424,16 +424,19 @@ function readNumber(name) {
   return m ? Number(m[1]) : 0;
 }
 
+const NON_FASTQ_GZ = /\.(tar|vcf|gff3?|gtf|bed|sam|bam|cram|fa|fna|fasta|faa|txt|csv|tsv|json|xml|log|sql|zip|bz2|xz)\.gz$/i;
 const FASTQ_NAME = /\.(fastq|fq)(\.gz)?$|\.gz$/i;
+const isFastqFile = (name) => FASTQ_NAME.test(name) && !NON_FASTQ_GZ.test(name);
 
 // Put chosen or dropped files into the slots. Two files make a pair (the
 // read type switches to paired). A single file named as one half of a pair
-// joins or starts a pair; any other single file is single-end or Nanopore,
-// decided by its read lengths.
+// joins or starts a pair, except when dropped on an empty form and its reads
+// turn out to be long (>400 bp, i.e. Nanopore runs named *_1.fastq.gz); any
+// other single file is single-end or Nanopore, decided by its read lengths.
 function assignFiles(list, slotHint) {
   if (state.running) return;
   if (state.loadingReads) { showUploadNote('Reads are still downloading. Add your files once that is done.'); return; }
-  const files = list.filter(f => FASTQ_NAME.test(f.name));
+  const files = list.filter(f => isFastqFile(f.name));
   const notes = [];
   if (files.length < list.length) notes.push(`Skipped ${list.length - files.length} file${list.length - files.length === 1 ? '' : 's'} that ${list.length - files.length === 1 ? 'is' : 'are'} not FASTQ (.fastq, .fq or .gz).`);
   if (!files.length) { showUploadNote(notes.join(' ')); return; }
@@ -451,11 +454,16 @@ function assignFiles(list, slotHint) {
   } else {
     const f = files[0];
     const n = readNumber(f.name);
+    const emptyForm = !slotHint && !state.files.r1 && !state.files.r2;
     const pairing = state.readType === 'paired' && (slotHint || n || (state.files.r1 && !state.files.r2));
     if (pairing) {
       const slot = slotHint || (n === 2 ? 'r2' : n === 1 ? 'r1' : (state.files.r1 && !state.files.r2 ? 'r2' : 'r1'));
       state.files[slot] = f;
       renderFiles();
+      // ENA serves some Nanopore runs as a single *_1.fastq.gz file; if this
+      // was dropped alone on an empty form, check read lengths so long reads
+      // switch straight to Nanopore instead of stalling for a missing R2.
+      if (emptyForm) detectLongReads(f, { onlyIfLong: true, slot });
     } else {
       state.files.r1 = f;
       state.files.r2 = null;
@@ -489,11 +497,23 @@ function clearReads() {
 // Single-end Illumina or Nanopore? Illumina reads are at most 300 bp, so
 // the median length of the first reads decides. Only the start of the file
 // is read (and decompressed); the user can still change the type.
-async function detectLongReads(file) {
+async function detectLongReads(file, { onlyIfLong = false, slot = 'r1' } = {}) {
   let median = 0;
   try {
     median = await sniffMedianReadLength(file);
   } catch (_) { /* unreadable start: leave the type as it is */ }
+  if (onlyIfLong) {
+    // Only override if the user hasn't added the second mate or replaced the file.
+    const other = slot === 'r1' ? 'r2' : 'r1';
+    if (state.files[slot] !== file || state.files[other] || state.readType !== 'paired') return;
+    if (median > 400) {
+      const len = median >= 1000 ? (median / 1000).toFixed(1) + ' kb' : median + ' bp';
+      state.files.r1 = file;
+      state.files.r2 = null;
+      setReadType('nanopore', `Nanopore: the reads are long (median ${len}).`);
+    }
+    return;
+  }
   if (state.files.r1 !== file || state.readType === 'paired') return; // replaced meanwhile
   if (!median) {
     setReadType(state.readType, READ_TYPE_HINT);
@@ -584,11 +604,15 @@ function setupSpecies() {
     pointfinderSpeciesChanged();
   });
   input.addEventListener('change', () => current?.report?.setSpecies(state.species));
+  const renderSpeciesList = (cabbageSpecies = []) => {
+    const list = document.getElementById('species-list');
+    if (!list) return;
+    const all = [...new Set([...cabbageSpecies, ...POINTFINDER_SPECIES_NAMES])];
+    list.innerHTML = all.map(s => `<option value="${esc(s)}"></option>`).join('');
+  };
+  renderSpeciesList();
   loadAssociations()
-    .then((assoc) => {
-      const list = document.getElementById('species-list');
-      if (list) list.innerHTML = assoc.species.map(s => `<option value="${esc(s)}"></option>`).join('');
-    })
+    .then((assoc) => renderSpeciesList(assoc.species))
     .catch((err) => term.push('CABBAGE species list unavailable: ' + err.message, 'warn'));
 }
 
@@ -776,6 +800,7 @@ function pointfinderSpeciesChanged() {
 }
 
 const DB_DOWNLOADS = new Map(); // db key → { pct, promise } while in flight
+let cacheGen = 0; // bumped on clearCachedData so in-flight downloads don't re-mark cached
 
 function setupDbSelect() {
   const boxes = document.querySelectorAll('#db-list input[type="checkbox"]');
@@ -786,19 +811,20 @@ function setupDbSelect() {
   });
 
   renderDbUi();
-  // Cache state first, then start the default database downloading right
-  // away — before any reads are loaded, so it's ready when they are.
+  // Check cached keys first (metadata-only, zero blob RAM) before deciding
+  // whether ResFinder needs downloading, so cached reloads don't re-hash 12 MB.
   (async () => {
+    const keys = await getCachedDBKeys().catch(() => null);
     for (const db of COMPREHENSIVE_DBS) {
       if (db.key === 'pointfinder') continue; // per species, when one is given
-      try { if (await isDatabaseCached(db.key)) state.dbCached.add(db.key); } catch (_) { /* cache check is best-effort */ }
+      try { if (await isDatabaseCached(db.key, keys)) state.dbCached.add(db.key); } catch (_) { /* cache check is best-effort */ }
     }
     renderDbUi();
+    if (state.selectedDbs.has('resfinder')) downloadDb('resfinder');
   })();
   loadPointFinderManifest()
     .then((m) => { pointManifest = m; renderDbUi(); })
     .catch((err) => term.push('PointFinder files unavailable: ' + err.message, 'warn'));
-  downloadDb('resfinder');
 }
 
 function toggleDb(key, on) {
@@ -820,6 +846,7 @@ function downloadDb(key) {
   if (key === 'pointfinder') { downloadPointFinder(); return; }
   if (DB_DOWNLOADS.has(key) || state.dbCached.has(key)) return;
   const meta = DB_META[key];
+  const gen = cacheGen;
   const entry = { pct: null, file: null, promise: null };
   DB_DOWNLOADS.set(key, entry);
   term.push(`Downloading ${meta.short} index (${meta.size})…`, 'info');
@@ -833,7 +860,7 @@ function downloadDb(key) {
       renderDbUi();
     })
     .then(() => {
-      state.dbCached.add(key);
+      if (gen === cacheGen) state.dbCached.add(key);
       term.push(`${meta.short} index cached.`, 'ok');
     })
     .catch((err) => {
@@ -851,6 +878,7 @@ async function downloadPointFinder() {
   const folder = pointfinderSpecies(state.species);
   const key = pointKey();
   if (!folder || DB_DOWNLOADS.has(key) || state.dbCached.has(key)) return;
+  const gen = cacheGen;
   const entry = { pct: null, file: null, promise: null };
   DB_DOWNLOADS.set(key, entry);
   renderDbUi();
@@ -868,7 +896,7 @@ async function downloadPointFinder() {
     await loadCatalogue(folder);
     term.push('PointFinder references cached.', 'ok');
   })()
-    .then(() => { state.dbCached.add(key); })
+    .then(() => { if (gen === cacheGen) state.dbCached.add(key); })
     .catch((err) => { term.push(`Could not download the PointFinder references: ${err.message}`, 'error'); })
     .finally(() => { DB_DOWNLOADS.delete(key); renderDbUi(); });
 }
@@ -937,6 +965,7 @@ function setupHostOption() {
 
 function downloadHostIndex() {
   if (hostDownload || state.hostCached) return;
+  const gen = cacheGen;
   const entry = { pct: null, promise: null };
   hostDownload = entry;
   term.push(`Downloading the human index for Deacon (${HOST_INDEX.size})…`, 'info');
@@ -945,7 +974,7 @@ function downloadHostIndex() {
     renderHostUi();
   }, (msg, level) => term.push(msg, level))
     .then(async () => {
-      state.hostCached = await isHostIndexCached().catch(() => false);
+      if (gen === cacheGen) state.hostCached = await isHostIndexCached().catch(() => false);
       term.push('Human index ready.', 'ok');
     })
     .catch((err) => {
@@ -984,6 +1013,7 @@ async function clearCachedData() {
   const btn = document.getElementById('btn-clear-cache');
   if (!btn || btn.disabled) return;
   btn.disabled = true;
+  cacheGen++;
   try {
     const n = await clearDBCache();
     state.dbCached.clear();
@@ -1224,9 +1254,11 @@ function renderComprehensive({ qc, qcHtml, qcReads, host, results }, { runQc, re
           ${qc ? '<button class="qc-dl-btn" type="button" data-qc-dl="json">report.json ↓</button>' : ''}
           ${readBtns}
         </div>
-        <p class="opt-note">${hostRan
-          ? 'Clean reads are the trimmed FASTQs, before human reads were removed.'
-          : 'Clean reads are the trimmed FASTQs the databases were run against, covering the whole sample.'} report.json records the exact fastp command and every filtering statistic.</p>` : ''}
+        <p class="opt-note">${(qcReads || []).length
+          ? (hostRan
+            ? 'Clean reads are the trimmed FASTQs, before human reads were removed.'
+            : 'Clean reads are the trimmed FASTQs the databases were run against, covering the whole sample.')
+          : 'Nanopore mode: fastp reported quality statistics only; reads were not trimmed or filtered.'} report.json records the exact fastp command and every filtering statistic.</p>` : ''}
       </div>
     </details>`;
   }
@@ -1290,7 +1322,6 @@ function renderComprehensive({ qc, qcHtml, qcReads, host, results }, { runQc, re
   const hamronizedTsvText = hamronizedTsv(hamronized);
   dlFiles['hamronized_report.tsv'] = { data: hamronizedTsvText, binary: false };
   dlFiles['hamronized_report.json'] = { data: hamronizedJson(hamronized), binary: false };
-  dlFiles['openpathogen_run.log'] = { data: term.text(), binary: false };
 
   area.innerHTML = html;
   current = { dlFiles, sampleName, report: null, hamronizedTsv: hamronizedTsvText };
@@ -1309,7 +1340,7 @@ function renderComprehensive({ qc, qcHtml, qcReads, host, results }, { runQc, re
   // Per-artifact fastp downloads on the QC card. The HTML report is
   // self-contained (inline CSS/JS + data), so it can be viewed in a new
   // tab or saved and shared as-is.
-  const qcDl = area.querySelector('.qc-dl');
+  const qcDl = area.querySelector('.ev-qc:not(.ev-host) .qc-dl');
   if (qcDl) {
     qcDl.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-qc-dl]');
@@ -1392,6 +1423,7 @@ function downloadZip() {
       ? (info.data instanceof Uint8Array ? info.data : new Uint8Array(info.data))
       : enc.encode(info.data);
   }
+  zip['openpathogen_run.log'] = enc.encode(term.text());
   download(new Blob([window.fflate.zipSync(zip)], { type: 'application/zip' }), 'openpathogen_results.zip');
 }
 

@@ -20,13 +20,26 @@
  * Content-Security-Policy.
  */
 
-const VERSION = '2026-10-18';
+const VERSION = '2026-11-22';
 const CACHE = 'openpathogen-' + VERSION;
 const REPORTS = 'openpathogen-reports';
 
-// Fetched at install, so the page, every module and the engines are there
-// before the first run, even if the first visit is the only one online.
-// Every file under js/ belongs in this list (scripts/build-dist.sh checks).
+function hasMemory64() {
+  try {
+    const mod = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 5, 3, 1, 4, 1]);
+    if (!WebAssembly.validate(mod)) return false;
+    new WebAssembly.Memory({ address: 'i64', initial: 1n, maximum: 1n });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+// Fetched at install, so the page, every module and the active engines are
+// ready before the first offline run. Large optional assets (Plotly 1.1 MB,
+// Deacon WASM 387 KB) stay in CACHED so they are cached on demand instead of
+// competing with the ResFinder index on first visit.
+const MEM64 = hasMemory64();
 const PRECACHE = [
   './', 'index.html', 'about.html', 'css/style.css', 'favicon.png', 'openpathogen_logo.png',
   'resfinder_db/phenotypes.txt', 'databases/cabbage/manifest.json',
@@ -35,11 +48,12 @@ const PRECACHE = [
   'js/fastp-runner.worker.js', 'js/fetch-run.js', 'js/gene-view.js', 'js/genes.js', 'js/hamronize.js',
   'js/hits.js', 'js/host.js', 'js/integrity.js', 'js/kma-runner.worker.js', 'js/pointfinder.js', 'js/report.js',
   'js/resfinder-db.js', 'js/thresholds.js', 'js/wasm-runtime.js', 'js/vendor/fflate.min.js',
-  'js/vendor/plotly-1.2.0.min.js',
-  'kma/kma.js', 'kma/kma.wasm', 'kma/kma32.js', 'kma/kma32.wasm',
-  'fastp/fastp.js', 'fastp/fastp.wasm', 'fastp/fastp32.js', 'fastp/fastp32.wasm',
-  'deacon/deacon_wasm.js', 'deacon/deacon_wasm_bg.wasm',
+  'kma/kma32.js', 'kma/kma32.wasm',
+  ...(MEM64
+    ? ['kma/kma.js', 'kma/kma.wasm', 'fastp/fastp.js', 'fastp/fastp.wasm']
+    : ['fastp/fastp32.js', 'fastp/fastp32.wasm']),
 ];
+// Note: 'js/vendor/plotly-1.2.0.min.js' is cached on first fastp report open.
 
 // Same-origin paths kept for offline use (everything else same-origin is
 // passed through untouched).
@@ -62,8 +76,9 @@ const scopePath = new URL(self.registration.scope).pathname;
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
-    // Best effort: a file a host does not serve must not block installation.
-    await Promise.allSettled(PRECACHE.map(p => cache.add(new Request(p, { cache: 'reload' }))));
+    // Best effort: reuse HTTP cache for files the page just loaded, avoiding
+    // duplicate first-visit downloads (subsequent loads revalidate via networkFirst).
+    await Promise.allSettled(PRECACHE.map(p => cache.add(new Request(p))));
     await self.skipWaiting();
   })());
 });
