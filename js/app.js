@@ -1663,7 +1663,7 @@ function renderArgjacentCard(context, offerOnDemand = false) {
     <details class="ev ev-qc ev-argj" open>
       <summary><span class="ev-name">Genomic context · ARGjacent ${esc(ARGJACENT_VERSION)}</span><span class="ev-meta">not run</span></summary>
       <div class="ev-body">
-        <p class="opt-note">Reconstruct certified ±10 kb flanking DNA, two-sided pairs, de novo flanking ORFs, MGEs/plasmids/integrons, and a GFA v1.0 neighborhood graph around the called genes directly from these paired-end reads.</p>
+        <p class="opt-note">Reconstruct certified ±10 kb flanking DNA around the called genes directly from these paired-end reads, annotate all neighboring genes, and tag mobile genetic elements and plasmid replicons.</p>
         <div class="qc-dl">
           <button class="btn" type="button" data-argj-run>Reconstruct genomic context (ARGjacent)</button>
         </div>
@@ -1707,16 +1707,16 @@ function renderArgjacentCard(context, offerOnDemand = false) {
         </div>
         <div class="qc-dl">
           <span class="qc-dl-label">ARGjacent output</span>
-          <button class="qc-dl-btn" type="button" data-argj-dl="gfa">argjacent.gfa ↓</button>
-          ${context.annotations?.gff3Text ? '<button class="qc-dl-btn" type="button" data-argj-dl="gff3">annotations.gff3 ↓</button>' : ''}
           ${context.annotations?.tsvText ? '<button class="qc-dl-btn" type="button" data-argj-dl="annot_tsv">annotations.tsv ↓</button>' : ''}
+          ${context.annotations?.gff3Text ? '<button class="qc-dl-btn" type="button" data-argj-dl="gff3">annotations.gff3 ↓</button>' : ''}
           <button class="qc-dl-btn" type="button" data-argj-dl="summary">summary.tsv ↓</button>
+          <button class="qc-dl-btn" type="button" data-argj-dl="flanks">flanks.fa ↓</button>
           <button class="qc-dl-btn" type="button" data-argj-dl="contexts">contexts.tsv ↓</button>
           <button class="qc-dl-btn" type="button" data-argj-dl="pairs">pairs.tsv ↓</button>
-          <button class="qc-dl-btn" type="button" data-argj-dl="flanks">flanks.fa ↓</button>
           <button class="qc-dl-btn" type="button" data-argj-dl="json">flanks.json ↓</button>
+          <button class="qc-dl-btn" type="button" data-argj-dl="gfa">argjacent.gfa ↓</button>
         </div>
-        <p class="opt-note">Click any detected gene above and open its <b>Context (GFA)</b> tab to explore directional ORFs, mobile elements, plasmid replicons, and the compacted neighborhood graph in your browser, or load <code>argjacent.gfa</code> into Bandage.</p>
+        <p class="opt-note">Click any detected gene above and open its <b>Context</b> tab to view the certified flanking stretch, annotated neighboring genes, and mobile-element tags.</p>
       </div>
     </details>`;
 }

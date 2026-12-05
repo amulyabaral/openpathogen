@@ -275,9 +275,12 @@ export function lookupGeneContext(contextResult, database, template) {
     }
     if (gLines.length > 1) gffSlice = gLines.join('\n') + '\n';
   }
+  const targetEntry = (contextResult.targets || []).find(t => t.id === id) || null;
   return {
     id,
-    meta: contextResult.idToMeta?.[id] || { id, gene: id },
+    meta: contextResult.idToMeta?.[id] || { id, gene: id, length: targetEntry?.seq?.length || 0 },
+    geneSeq: targetEntry?.seq || '',
+    idToMeta: contextResult.idToMeta || {},
     entry,
     pairs: entry.pairs || [],
     uiGraph,

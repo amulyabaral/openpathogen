@@ -141,10 +141,8 @@ let lastFocus = null; // element to give focus back to when the dialog closes
 function buildModal({ template, row, gene, point, context, info, dbLabel, consensus, alnBlock, depth, variants, missing = [], pooled = false }) {
   closeViewer();
 
-  const ctxPathsCount = context?.entry
-    ? ((context.entry.left?.paths?.length || 0) + (context.entry.right?.paths?.length || 0))
-    : 0;
-  const haveAny = consensus || alnBlock || depth.length || variants.length || ctxPathsCount > 0;
+  const ctxSummarySpan = context ? certifiedSpanSummary(context) : null;
+  const haveAny = consensus || alnBlock || depth.length || variants.length || !!ctxSummarySpan;
   const meanDepth = depth.length ? depth.reduce((a, b) => a + b, 0) / depth.length : 0;
   const maxDepth = arrMax(depth);
   // What the reads say about the gene (hits.js), or without it the
@@ -188,7 +186,7 @@ function buildModal({ template, row, gene, point, context, info, dbLabel, consen
         <button class="gv-tab" type="button" data-tab="seq">Consensus</button>
         <button class="gv-tab" type="button" data-tab="aln">Alignment</button>
         <button class="gv-tab" type="button" data-tab="var">Variants <span class="gv-count">${variants.length}</span></button>
-        ${context ? `<button class="gv-tab" type="button" data-tab="ctx">Context (GFA) <span class="gv-count">${ctxPathsCount}</span></button>` : ''}
+        ${context ? `<button class="gv-tab" type="button" data-tab="ctx">Context <span class="gv-count">${esc(ctxSummarySpan?.tabBadge || '0 bp')}</span></button>` : ''}
       </div>
       <div class="gv-body">
         ${haveAny ? '' : '<p class="empty">No sequence-level data was produced for this hit.</p>'}
@@ -211,7 +209,7 @@ function buildModal({ template, row, gene, point, context, info, dbLabel, consen
         <div class="gv-panel" data-panel="var" hidden>
           ${renderVariants(variants)}
         </div>
-        ${context ? `<div class="gv-panel" data-panel="ctx" hidden>${renderContextPanel(context, info.name)}</div>` : ''}
+        ${context ? `<div class="gv-panel" data-panel="ctx" hidden>${renderContextPanel(context, info.name, consensus, meanDepth)}</div>` : ''}
       </div>
     </div>`;
 
@@ -238,7 +236,7 @@ function buildModal({ template, row, gene, point, context, info, dbLabel, consen
     });
   });
 
-  if (context) bindContextPanelActions(overlay, context, info.name);
+  if (context) bindContextPanelActions(overlay, context, info.name, consensus);
 
   // Coverage canvas is the default tab — draw once it has layout width.
   if (depth.length) requestAnimationFrame(() => drawCoverage(overlay, depth, variants, meanDepth, missing));
@@ -454,428 +452,556 @@ function drawCoverage(overlay, depth, variants, mean, missing = []) {
   draw();
 }
 
-// ── Genomic context & GFA neighborhood diagram ──
+// ── Certified genomic context & linear operon map ──
+
+const MGE_CATS = new Set(['replicon', 'conjugation', 'plasmid_backbone', 'is_tn', 'ice_scc', 'integron', 'phage', 'other_mge']);
 
 const FEAT_PALETTE = {
-  replicon:         { color: '#7570b3', label: 'plasmid replicon', prio: 1 },
-  conjugation:      { color: '#7570b3', label: 'conjugation / mob', prio: 3 },
-  plasmid_backbone: { color: '#8c6bb1', label: 'plasmid backbone', prio: 4 },
-  is_tn:            { color: '#e7298a', label: 'IS / transposon', prio: 2 },
-  ice_scc:          { color: '#c51b7d', label: 'SCCmec / ICE', prio: 1 },
-  integron:         { color: '#d99b00', label: 'integron / attC', prio: 1 },
-  phage:            { color: '#a6761d', label: 'prophage', prio: 4 },
-  amr_stress:       { color: '#c0392b', label: 'co-selected AMR / stress', prio: 2 },
-  chromosomal_core: { color: '#1f78b4', label: 'chromosomal core', prio: 2 },
-  trna_hotspot:     { color: '#1f78b4', label: 'tRNA / hotspot', prio: 3 },
-  cellular:         { color: '#3b7ea1', label: 'housekeeping ORF', prio: 5 },
-  other_mge:        { color: '#8c6bb1', label: 'mobile protein', prio: 4 },
-  hypothetical:     { color: '#8c969e', label: 'unannotated ORF', prio: 9 },
+  replicon:         { color: '#5c54a4', text: '#433b84', label: 'plasmid replicon', shortTag: 'plasmid', isMge: true, prio: 1 },
+  conjugation:      { color: '#5c54a4', text: '#433b84', label: 'conjugative transfer', shortTag: 'conjugation', isMge: true, prio: 2 },
+  plasmid_backbone: { color: '#6e66b3', text: '#4a438a', label: 'plasmid maintenance', shortTag: 'plasmid', isMge: true, prio: 3 },
+  is_tn:            { color: '#c2185b', text: '#9c1148', label: 'IS / transposon', shortTag: 'MGE · IS/Tn', isMge: true, prio: 1 },
+  ice_scc:          { color: '#8e24aa', text: '#6a1b80', label: 'SCCmec / ICE', shortTag: 'MGE · ICE', isMge: true, prio: 1 },
+  integron:         { color: '#b7791f', text: '#8c580c', label: 'integron', shortTag: 'MGE · integron', isMge: true, prio: 1 },
+  phage:            { color: '#795548', text: '#5d4037', label: 'prophage', shortTag: 'MGE · phage', isMge: true, prio: 2 },
+  other_mge:        { color: '#6e66b3', text: '#4a438a', label: 'mobile element', shortTag: 'MGE', isMge: true, prio: 3 },
+  amr_stress:       { color: '#b83b2a', text: '#8f291b', label: 'co-selected AMR / stress', shortTag: 'AMR / stress', isMge: false, prio: 2 },
+  chromosomal_core: { color: '#2b6cb0', text: '#1e4e8c', label: 'chromosomal marker', shortTag: 'chromosomal', isMge: false, prio: 3 },
+  trna_hotspot:     { color: '#2b6cb0', text: '#1e4e8c', label: 'tRNA / hotspot', shortTag: 'tRNA', isMge: false, prio: 3 },
+  cellular:         { color: '#64748b', text: '#334155', label: 'housekeeping gene', shortTag: 'cellular', isMge: false, prio: 5 },
+  hypothetical:     { color: '#cbd5e1', text: '#64748b', label: 'predicted ORF', shortTag: 'ORF', isMge: false, prio: 9 },
 };
 
 function featStyle(cat) {
   return FEAT_PALETTE[cat] || FEAT_PALETTE.cellular;
 }
 
-function renderContextPanel(context, displayGene) {
-  const { entry, pairs, uiGraph, id, annotations = [], classification = null } = context;
+function certifiedSpanSummary(context) {
+  const entry = context?.entry;
+  if (!entry) return null;
+  const lPaths = entry.left?.paths || [];
+  const rPaths = entry.right?.paths || [];
+  if (!lPaths.length && !rPaths.length) return null;
+  const maxL = Math.max(0, ...lPaths.map(p => p.context_len || 0));
+  const maxR = Math.max(0, ...rPaths.map(p => p.context_len || 0));
+  const totalCert = maxL + maxR;
+  return {
+    maxL,
+    maxR,
+    totalCert,
+    tabBadge: totalCert > 0 ? `+${fmtBp(totalCert)}` : '0 bp',
+  };
+}
+
+// Assemble deduplicated, strictly certified [left_certified + focal_gene + right_certified]
+// linear locus tracks (ignoring unverified candidate forks beyond certain_bp).
+function buildCertifiedLoci(context, geneSeq, geneLen) {
+  const { entry, pairs = [], annotations = [], idToMeta = {} } = context;
+  const lPaths = entry?.left?.paths || [];
+  const rPaths = entry?.right?.paths || [];
+  const lById = new Map(lPaths.map(p => [p.id, p]));
+  const rById = new Map(rPaths.map(p => [p.id, p]));
+
+  const certLeftSlice = (lp) => {
+    const c = Math.max(0, Math.min(lp?.flank?.length || 0, Math.trunc(lp?.context_len || 0)));
+    return c > 0 ? lp.flank.slice(lp.flank.length - c) : '';
+  };
+  const certRightSlice = (rp) => {
+    const c = Math.max(0, Math.min(rp?.flank?.length || 0, Math.trunc(rp?.context_len || 0)));
+    return c > 0 ? rp.flank.slice(0, c) : '';
+  };
+
+  const distinctL = new Set(lPaths.map(certLeftSlice).filter(Boolean));
+  const distinctR = new Set(rPaths.map(certRightSlice).filter(Boolean));
+
+  const rawLoci = [];
+  const seenSeqKey = new Set();
+  const usedLeftSeqs = new Set();
+  const usedRightSeqs = new Set();
+
+  // 1. Phased two-sided certified pairs
+  for (const pr of pairs) {
+    const lp = lById.get(pr.left_id) || null;
+    const rp = rById.get(pr.right_id) || null;
+    const lSeq = certLeftSlice(lp);
+    const rSeq = certRightSlice(rp);
+    if (!lSeq && !rSeq) continue;
+    const key = `${lSeq}\0${rSeq}`;
+    if (seenSeqKey.has(key)) continue;
+    seenSeqKey.add(key);
+    if (lSeq) usedLeftSeqs.add(lSeq);
+    if (rSeq) usedRightSeqs.add(rSeq);
+    rawLoci.push({
+      lp, rp, lSeq, rSeq,
+      paired: true,
+      pairTier: pr.tier,
+    });
+  }
+
+  // 2. Primary locus when no two-sided pair covered the main certified flanks
+  if (rawLoci.length === 0) {
+    const lp = lPaths.find(p => p.main && (p.context_len || 0) > 0) || lPaths.find(p => (p.context_len || 0) > 0) || lPaths[0] || null;
+    const rp = rPaths.find(p => p.main && (p.context_len || 0) > 0) || rPaths.find(p => (p.context_len || 0) > 0) || rPaths[0] || null;
+    const lSeq = certLeftSlice(lp);
+    const rSeq = certRightSlice(rp);
+    if (lSeq || rSeq) {
+      seenSeqKey.add(`${lSeq}\0${rSeq}`);
+      if (lSeq) usedLeftSeqs.add(lSeq);
+      if (rSeq) usedRightSeqs.add(rSeq);
+      const unambiguous = !lSeq || !rSeq || (distinctL.size <= 1 && distinctR.size <= 1);
+      rawLoci.push({
+        lp, rp, lSeq, rSeq,
+        paired: unambiguous,
+        pairTier: unambiguous ? 'unbranched' : null,
+      });
+    }
+  }
+
+  // 3. Any additional distinct certified flanks (>= 250 bp) in multi-context metagenomes (up to 3 tracks total)
+  for (const lp of lPaths) {
+    if (rawLoci.length >= 3) break;
+    const lSeq = certLeftSlice(lp);
+    if (lSeq.length >= 250 && !usedLeftSeqs.has(lSeq)) {
+      usedLeftSeqs.add(lSeq);
+      rawLoci.push({ lp, rp: null, lSeq, rSeq: '', paired: true, pairTier: null });
+    }
+  }
+  for (const rp of rPaths) {
+    if (rawLoci.length >= 3) break;
+    const rSeq = certRightSlice(rp);
+    if (rSeq.length >= 250 && !usedRightSeqs.has(rSeq)) {
+      usedRightSeqs.add(rSeq);
+      rawLoci.push({ lp: null, rp, lSeq: '', rSeq, paired: true, pairTier: null });
+    }
+  }
+
+  // Attach certified annotations + co-localized target genes onto each locus track in 5' -> 3' order
+  return rawLoci.map((loc, idx) => {
+    const leftBp = loc.lSeq.length;
+    const rightBp = loc.rSeq.length;
+    const trackFeats = [];
+
+    const collectSide = (side, pathObj, limitBp) => {
+      if (!pathObj || limitBp <= 0) return;
+      const sideAnnots = annotations.filter(
+        f => f.certified && f.side === side && f.candId === pathObj.id && f.dNear < limitBp
+      );
+      for (const f of sideAnnots) {
+        const dNear = Math.max(0, f.dNear);
+        const dFar = Math.min(limitBp, f.dFar);
+        if (dFar - dNear < 8 && f.layer !== 'motif') continue;
+        trackFeats.push({
+          ...f,
+          dNear,
+          dFar,
+          relStart: side === 'left' ? -dFar : (geneLen + dNear),
+          relEnd: side === 'left' ? -dNear : (geneLen + dFar),
+        });
+      }
+      // Reconcile certified co-localized KMA target hits if not already covered by an annotation
+      for (const g of (pathObj.genes || [])) {
+        if (!g.certain || g.from_bp >= limitBp) continue;
+        const dNear = Math.max(0, g.from_bp);
+        const dFar = Math.min(limitBp, g.to_bp);
+        if (dFar <= dNear) continue;
+        const covered = sideAnnots.some((a) => {
+          const inter = Math.min(dFar, a.dFar) - Math.max(dNear, a.dNear);
+          return inter > 0 && inter / Math.max(1, Math.min(dFar - dNear, a.dFar - a.dNear)) >= 0.5;
+        });
+        if (!covered) {
+          const gLabel = idToMeta[g.gene]?.gene || g.gene;
+          trackFeats.push({
+            side,
+            candId: pathObj.id,
+            dNear,
+            dFar,
+            relStart: side === 'left' ? -dFar : (geneLen + dNear),
+            relEnd: side === 'left' ? -dNear : (geneLen + dFar),
+            strand: g.strand || '+',
+            type: 'CDS',
+            layer: 'kma',
+            gene: gLabel,
+            product: 'Co-localized gene detected in this sample',
+            cat: 'amr_stress',
+            src: 'ARGjacent',
+            pident: null,
+            idKind: null,
+            cov: null,
+            bitscore: null,
+            evalue: null,
+            partial: false,
+            certified: true,
+          });
+        }
+      }
+    };
+
+    collectSide('left', loc.lp, leftBp);
+    collectSide('right', loc.rp, rightBp);
+    trackFeats.sort((a, b) => (a.relStart - b.relStart) || ((b.relEnd - b.relStart) - (a.relEnd - a.relStart)));
+
+    return {
+      index: idx + 1,
+      leftBp,
+      rightBp,
+      leftStop: loc.lp?.certain_stop || null,
+      rightStop: loc.rp?.certain_stop || null,
+      leftDepth: loc.lp?.depth || 0,
+      rightDepth: loc.rp?.depth || 0,
+      paired: loc.paired,
+      pairTier: loc.pairTier,
+      stitchedSeq: loc.lSeq + geneSeq + loc.rSeq,
+      features: trackFeats,
+    };
+  });
+}
+
+function boundaryStopShort(stopCode, flankBp, fullLen) {
+  if (flankBp <= 0) return '0 bp certified';
+  if (stopCode === 'another_locus_on_the_path') return 'repeat boundary';
+  if (stopCode === 'end_of_candidate' && flankBp >= (fullLen || flankBp) - 30) return 'end of assembled flank';
+  if (stopCode === 'too_few_reads') return 'coverage end';
+  if (stopCode === 'own_reads_spent') return 'branching limit';
+  return STOP_LABELS[stopCode] || '';
+}
+
+function renderContextPanel(context, displayGene, consensus = '', meanDepth = 0) {
+  const { entry, classification = null } = context;
   const lPaths = entry?.left?.paths || [];
   const rPaths = entry?.right?.paths || [];
   if (!lPaths.length && !rPaths.length) {
     return '<p class="empty">No flanking reads were recruited around this gene.</p>';
   }
 
+  const rawGeneSeq = (context.geneSeq || consensus || '').replace(/[^A-Za-z]/g, '').toUpperCase();
+  const geneLen = rawGeneSeq.length || context.meta?.length || context.uiGraph?.geneLen || 900;
+  const geneDepth = context.uiGraph?.geneDepth || meanDepth || 0;
+  const loci = buildCertifiedLoci(context, rawGeneSeq, geneLen);
+
+  if (loci.length === 0) {
+    const lWhy = lPaths[0] ? (STOP_LABELS[lPaths[0].certain_stop] || lPaths[0].certain_stop) : 'no upstream reads';
+    const rWhy = rPaths[0] ? (STOP_LABELS[rPaths[0].certain_stop] || rPaths[0].certain_stop) : 'no downstream reads';
+    return `<div class="gv-ctx">
+      <p class="empty">Reads did not certify flanking sequence beyond the boundaries of <b>${esc(displayGene)}</b> (upstream: ${esc(lWhy)}; downstream: ${esc(rWhy)}).</p>
+    </div>`;
+  }
+
+  const primary = loci[0];
+  const allFeatures = loci.flatMap(loc => loc.features.map(f => ({ ...f, locusIdx: loc.index })));
+  const mgeFeatures = allFeatures.filter(f => MGE_CATS.has(f.cat));
+  const nHypo = allFeatures.filter(f => f.cat === 'hypothetical').length;
+  const nNamed = allFeatures.length - nHypo;
+
   let html = '<div class="gv-ctx">';
+  const spanSummary = `Certified stretch: ${fmtBp(primary.leftBp)} upstream · ${esc(displayGene)} (${geneLen.toLocaleString('en-US')} bp) · ${fmtBp(primary.rightBp)} downstream`;
   html += `<div class="gv-seqtools">
-    <span class="gv-hint">Compacted GFA v1.0 neighborhood graph · 5′ → 3′ along ${esc(displayGene)}</span>
+    <span class="gv-hint">${spanSummary}${loci.length > 1 ? ` · ${loci.length} distinct certified contexts` : ''}</span>
     <div class="gv-ctx-btns">
-      <button class="btn gv-copy-flanks" type="button">Copy flanks FASTA</button>
-      ${context.gfaSlice ? '<button class="btn gv-dl-gfa" type="button">Download .gfa</button>' : ''}
+      <button class="btn gv-copy-flanks" type="button">Copy certified FASTA</button>
       ${context.gffSlice ? '<button class="btn gv-dl-gff" type="button">Download .gff3</button>' : ''}
-      ${annotations.length ? '<button class="btn gv-copy-feats" type="button">Copy features TSV</button>' : ''}
+      ${allFeatures.length ? '<button class="btn gv-copy-feats" type="button">Copy genes TSV</button>' : ''}
     </div>
   </div>`;
 
-  if (classification && classification.call && classification.call !== 'Unclassified') {
+  if (classification && classification.call && classification.call !== 'Unclassified' && !classification.call.startsWith('Short certified flank')) {
     const toneCls = classification.tone && classification.tone !== 'muted' ? ` rep-tag-ctx-${esc(classification.tone)}` : ' rep-tag-muted';
     const badgeHtml = classification.badge
       ? `<span class="rep-tag${toneCls}">${esc(classification.badge)}</span>`
       : '';
-    const confHtml = classification.confidence && classification.confidence !== 'low'
-      ? `<span class="gv-ctx-conf">${esc(classification.confidence)} confidence</span>`
-      : '';
     const evHtml = classification.evidence?.length
-      ? `<span class="gv-ctx-ev">Markers: <code>${classification.evidence.map(esc).join('</code>, <code>')}</code></span>`
+      ? `<span class="gv-ctx-ev">Tagged elements: <code>${classification.evidence.map(esc).join('</code>, <code>')}</code></span>`
       : '';
     html += `<div class="gv-ctx-banner">
-      <div class="gv-ctx-call">${badgeHtml}<b>${esc(classification.call)}</b>${confHtml}</div>
+      <div class="gv-ctx-call">${badgeHtml}<b>${esc(classification.call)}</b></div>
       ${evHtml}
     </div>`;
   }
 
-  if (uiGraph) {
-    html += `<div class="gv-gfa-wrap">${renderGfaSvg(uiGraph, entry, displayGene, annotations)}<div class="gv-svg-tip" hidden></div></div>`;
-  }
+  html += `<div class="gv-gfa-wrap">${renderCertifiedLocusSvg(loci, geneLen, displayGene, geneDepth)}<div class="gv-svg-tip" hidden></div></div>`;
 
-  const presentCats = new Set(annotations.map(f => f.cat).filter(Boolean));
-  let catLegend = '';
-  const legendGroups = [
-    [['replicon', 'conjugation', 'plasmid_backbone'], '#7570b3', 'plasmid / replicon / transfer'],
-    [['is_tn', 'ice_scc'], '#e7298a', 'IS / transposon / SCCmec'],
-    [['integron'], '#d99b00', 'integron / attI / attC'],
-    [['amr_stress'], '#c0392b', 'co-selected AMR / stress'],
-    [['phage'], '#a6761d', 'prophage'],
-    [['chromosomal_core', 'trna_hotspot', 'cellular'], '#1f78b4', 'chromosomal / cellular ORF'],
-    [['hypothetical'], '#8c969e', 'unannotated ORF'],
-  ];
-  for (const [keys, color, label] of legendGroups) {
-    if (keys.some(k => presentCats.has(k))) {
-      catLegend += `<span><i class="gv-dot" style="background:${color}"></i> ${esc(label)}</span>`;
-    }
-  }
-
+  // Clean, minimal legend showing only what appears in the certified stretch
+  const hasCell = allFeatures.some(f => f.cat === 'cellular' || f.cat === 'chromosomal_core' || f.cat === 'trna_hotspot');
+  const hasAmr = allFeatures.some(f => f.cat === 'amr_stress');
   html += `<div class="gv-legend gv-ctx-legend">
-    <span><i class="gv-dot" style="background:#d95f02"></i> focal gene</span>
-    <span><i class="gv-dot" style="background:#1b9e77"></i> certified flank (<code>certain_bp</code>)</span>
-    <span><i class="gv-dot" style="background:#66a61e"></i> gene-end anchored</span>
-    <span><i class="gv-dot" style="background:#b3b3b3"></i> unverified candidate beyond cutoff</span>
-    ${catLegend}
+    <span><i class="gv-dot" style="background:#d95f02"></i> focal gene (${esc(displayGene)})</span>
+    ${mgeFeatures.length ? '<span><i class="gv-dot" style="background:#c2185b"></i> mobile element (IS / transposon / integron / plasmid)</span>' : ''}
+    ${hasAmr ? '<span><i class="gv-dot" style="background:#b83b2a"></i> co-localized resistance / stress</span>' : ''}
+    ${hasCell ? '<span><i class="gv-dot" style="background:#64748b"></i> neighboring / chromosomal gene</span>' : ''}
+    ${nHypo ? '<span class="gv-svg-hypo"><i class="gv-dot" style="background:#cbd5e1;border:1px solid #94a3b8"></i> unannotated ORF</span>' : ''}
   </div>`;
 
-  if (pairs?.length > 0) {
-    html += `<div class="gv-ctx-sub"><h4 class="gv-ctx-h">Certified two-sided loci (${pairs.length})</h4><div class="gv-pairs">`;
-    for (const pr of pairs) {
-      const tierTxt = PAIR_TIER_LABELS[pr.tier] || pr.tier;
-      html += `<div class="gv-pair-row">
-        <b>${esc(pr.id)}</b> · <code>left:${esc(pr.left_id)}</code> (${fmtBp(pr.left_certain_bp)}, ${pr.left_depth.toFixed(0)}×)
-        + <b>${esc(displayGene)}</b> +
-        <code>right:${esc(pr.right_id)}</code> (${fmtBp(pr.right_certain_bp)}, ${pr.right_depth.toFixed(0)}×)
-        <span class="rep-tag">${esc(tierTxt)}</span>
-      </div>`;
-    }
-    html += '</div></div>';
-  }
-
-  if (annotations.length > 0) {
-    const nNamed = annotations.filter(f => f.cat !== 'hypothetical').length;
-    const nHypo = annotations.length - nNamed;
-    html += `<div class="gv-ctx-sub">
-      <div class="gv-ctx-subhead">
-        <h4 class="gv-ctx-h">Certified flanking features (${annotations.length}${nHypo ? ` · ${nNamed} named, ${nHypo} unannotated ORF${nHypo === 1 ? '' : 's'}` : ''})</h4>
-        ${nHypo > 0 && nNamed > 0 ? `<label class="gv-ctx-filter"><input type="checkbox" class="gv-toggle-hypo" checked> Show unannotated ORFs (${nHypo})</label>` : ''}
-      </div>
-      <div class="table-wrap gv-vwrap"><table class="res-table gv-vtable gv-feat-table"><thead><tr>
-        <th>Side · Path</th><th>Distance</th><th>Strand</th><th>Feature</th><th>Category</th><th>Match</th><th>Product · Source</th>
-      </tr></thead><tbody>`;
-    for (const f of annotations) {
-      const st = featStyle(f.cat);
-      const isHypo = f.cat === 'hypothetical';
-      const sideShort = f.side === 'left' ? '5′ up' : '3′ down';
-      const distTxt = `${f.dNear.toLocaleString('en-US')}–${f.dFar.toLocaleString('en-US')} bp`;
-      let matchTxt = '—';
-      if (f.idKind === 'motif') {
-        matchTxt = f.pident != null ? `${f.pident.toFixed(0)}% motif` : 'motif';
-      } else if (f.pident != null) {
-        const covPart = f.cov != null ? ` · ${f.cov.toFixed(0)}% cov` : '';
-        matchTxt = `${f.pident.toFixed(1)}% ${f.idKind || ''}${covPart}`;
-      } else if (f.bitscore != null) {
-        matchTxt = `score ${f.bitscore}`;
-      }
-      const srcTxt = f.src ? ` <span class="gv-feat-src">(${esc(f.src)})</span>` : '';
-      html += `<tr${isHypo ? ' class="gv-row-hypo"' : ''}>
-        <td>${esc(sideShort)} <code>${esc(f.candId)}</code></td>
-        <td>${esc(distTxt)}</td>
-        <td><code>${esc(f.strand || '+')}</code></td>
-        <td><b>${esc(f.gene || f.type)}</b>${f.partial ? ' <span class="rep-tag rep-tag-muted">partial</span>' : ''}</td>
-        <td><span class="gv-cat-pill" style="--cat-c:${st.color}">${esc(st.label)}</span></td>
-        <td>${esc(matchTxt)}</td>
-        <td>${esc(f.product || '')}${srcTxt}</td>
-      </tr>`;
-    }
-    html += '</tbody></table></div></div>';
-  }
-
-  html += `<div class="gv-ctx-sub"><h4 class="gv-ctx-h">Candidate flanking paths</h4>
-    <div class="table-wrap gv-vwrap"><table class="res-table gv-vtable"><thead><tr>
-      <th>Side</th><th>ID</th><th>Certified</th><th>Total length</th><th>Depth</th><th>Limit reason</th><th>Certified features / Co-localized</th><th>Sequence</th>
+  // Single unified table: all genes & elements along the certified locus in 5' -> 3' order
+  html += `<div class="gv-ctx-sub">
+    <div class="gv-ctx-subhead">
+      <h4 class="gv-ctx-h">Genes in certified context (${allFeatures.length ? `${nNamed} annotated${mgeFeatures.length ? `, ${mgeFeatures.length} mobile-element associated` : ''}${nHypo ? `, ${nHypo} unannotated ORF${nHypo === 1 ? '' : 's'}` : ''}` : 'focal gene only'})</h4>
+      ${nHypo > 0 ? `<label class="gv-ctx-filter"><input type="checkbox" class="gv-toggle-hypo" checked> Show unannotated ORFs (${nHypo})</label>` : ''}
+    </div>
+    <div class="table-wrap gv-vwrap"><table class="res-table gv-vtable gv-feat-table"><thead><tr>
+      ${loci.length > 1 ? '<th>Locus</th>' : ''}<th>Position</th><th>Strand</th><th>Gene</th><th>Tag</th><th>Annotation · Match</th>
     </tr></thead><tbody>`;
 
-  for (const [sd, label, paths] of [['left', 'Upstream (5′)', lPaths], ['right', 'Downstream (3′)', rPaths]]) {
-    paths.forEach((p, idx) => {
-      const certNote = p.end_len > p.context_len ? ` (${fmtBp(p.end_len)} end)` : '';
-      const stopWhy = p.context_len >= p.flank_len - 30 && p.stop === 'reached_target'
-        ? 'reached target'
-        : (STOP_LABELS[p.certain_stop] || p.certain_stop);
-      const coItems = (p.genes || []).map(g => `${g.gene} (${g.strand}, ${fmtBp(g.from_bp)}${g.certain ? '' : '?'})`);
-      const pathFeats = annotations
-        .filter(f => f.side === sd && f.candId === p.id && f.cat !== 'hypothetical' && f.gene)
-        .map(f => `${f.gene} (${fmtBp(f.dNear)})`);
-      const mergedSummary = [...new Set([...coItems, ...pathFeats])].slice(0, 6).join(', ') || '—';
-      html += `<tr>
-        <td>${esc(label)}</td>
-        <td><code>${esc(p.id)}</code>${p.main ? ' <span class="rep-tag rep-tag-muted">main</span>' : ''}</td>
-        <td><b>${esc(fmtBp(p.context_len))}</b>${esc(certNote)}</td>
-        <td>${esc(fmtBp(p.flank_len))}</td>
-        <td>${Math.round(p.depth)}×</td>
-        <td>${esc(stopWhy)}</td>
-        <td>${esc(mergedSummary)}</td>
-        <td><button type="button" class="link-btn gv-copy-one" data-side="${sd}" data-idx="${idx}" title="Copy ${esc(id)}|${sd}|${esc(p.id)} FASTA">Copy (${p.flank_len.toLocaleString('en-US')} bp)</button></td>
+  for (const loc of loci) {
+    const upFeats = loc.features.filter(f => f.side === 'left');
+    const downFeats = loc.features.filter(f => f.side === 'right');
+
+    const renderFeatRow = (f) => {
+      const st = featStyle(f.cat);
+      const isHypo = f.cat === 'hypothetical';
+      const posTxt = f.side === 'left'
+        ? `−${f.dFar.toLocaleString('en-US')}…−${f.dNear.toLocaleString('en-US')} bp`
+        : `+${f.dNear.toLocaleString('en-US')}…+${f.dFar.toLocaleString('en-US')} bp`;
+      const metaBits = [];
+      if (f.idKind === 'motif' && f.pident != null) metaBits.push(`${f.pident.toFixed(0)}% motif`);
+      else if (f.pident != null) {
+        metaBits.push(`${f.pident.toFixed(1)}% ${f.idKind || 'id'}${f.cov != null ? `, ${f.cov.toFixed(0)}% cov` : ''}`);
+      }
+      if (f.src && f.cat !== 'hypothetical') metaBits.push(f.src);
+      const metaSuffix = metaBits.length ? ` <span class="gv-feat-src">· ${esc(metaBits.join(' · '))}</span>` : '';
+
+      const pillHtml = st.isMge
+        ? `<span class="gv-mge-pill" style="--mge-c:${st.color};--mge-t:${st.text}">${esc(st.label)}</span>`
+        : `<span class="gv-cat-muted">${esc(st.label)}</span>`;
+
+      return `<tr${isHypo ? ' class="gv-row-hypo"' : ''}>
+        ${loci.length > 1 ? `<td>#${loc.index}</td>` : ''}
+        <td><code>${esc(posTxt)}</code></td>
+        <td><code>${esc(f.strand || '+')}</code></td>
+        <td><b>${esc(f.gene || f.type)}</b>${f.partial ? ' <span class="rep-tag rep-tag-muted">partial</span>' : ''}</td>
+        <td>${pillHtml}</td>
+        <td>${esc(f.product || '')}${metaSuffix}</td>
       </tr>`;
-    });
+    };
+
+    for (const f of upFeats) html += renderFeatRow(f);
+    // Anchor row for the focal gene itself so 5' -> 3' operon order is effortless to read
+    html += `<tr class="gv-row-focal">
+      ${loci.length > 1 ? `<td>#${loc.index}</td>` : ''}
+      <td><code>0…${geneLen.toLocaleString('en-US')} bp</code></td>
+      <td><code>+</code></td>
+      <td><b>${esc(displayGene)}</b></td>
+      <td><span class="gv-focal-pill">focal gene</span></td>
+      <td>Detected query gene (${fmtBp(loc.leftBp)} certified 5′ upstream, ${fmtBp(loc.rightBp)} certified 3′ downstream)</td>
+    </tr>`;
+    for (const f of downFeats) html += renderFeatRow(f);
   }
+
   html += '</tbody></table></div></div></div>';
   return html;
 }
 
-function renderGfaSvg(uiGraph, entry, displayGene, annotations = []) {
+function renderCertifiedLocusSvg(loci, geneLen, displayGene, geneDepth = 0) {
   const W = 820;
-  const geneW = 110;
-  const padX = 24;
-  const sideW = (W - geneW - 2 * padX) / 2;
-  const maxLeftBp = Math.max(500, ...uiGraph.leftSegs.map(s => s.d1), 1000);
-  const maxRightBp = Math.max(500, ...uiGraph.rightSegs.map(s => s.d1), 1000);
-  const maxBp = Math.max(maxLeftBp, maxRightBp);
+  const padX = 34;
+  const plotW = W - 2 * padX;
+  const trackH = 114;
+  const rulerH = 26;
+  const H = loci.length * trackH + rulerH;
 
-  const lPaths = entry?.left?.paths || [];
-  const rPaths = entry?.right?.paths || [];
-  const nRows = Math.max(1, lPaths.length, rPaths.length);
-  const hasFeats = annotations.length > 0;
-  const rowGap = hasFeats
-    ? (nRows <= 4 ? 32 : (nRows <= 8 ? 24 : 18))
-    : (nRows <= 4 ? 22 : (nRows <= 8 ? 17 : 13));
-  const H = Math.max(hasFeats ? 152 : 118, (hasFeats ? 68 : 52) + (nRows - 1) * rowGap + (hasFeats ? 38 : 34));
-  const midY = Math.round((H - 18) / 2);
+  // Shared bp scale across tracks so lengths are directly comparable
+  const maxSpanBp = Math.max(500, ...loci.map(l => l.leftBp + geneLen + l.rightBp));
 
-  const assignSideLayout = (segs, paths, isLeft) => {
-    const laneByCand = new Map();
-    const m = paths.length;
-    paths.forEach((p, idx) => {
-      const offset = (idx - (m - 1) / 2) * rowGap;
-      laneByCand.set(p.id, midY + offset);
-    });
-    const geom = new Map();
-    const gLeftX = padX + sideW;
-    const gRightX = gLeftX + geneW;
-    for (const s of segs) {
-      const ys = (s.cands || []).map(cid => laneByCand.get(cid)).filter(y => y !== undefined);
-      const y = ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : midY;
-      let x0, x1;
-      if (isLeft) {
-        // Outward d0 -> d1 goes leftward from gLeftX
-        x1 = gLeftX - (s.d0 / maxBp) * sideW;
-        x0 = gLeftX - (s.d1 / maxBp) * sideW;
-      } else {
-        // Outward d0 -> d1 goes rightward from gRightX
-        x0 = gRightX + (s.d0 / maxBp) * sideW;
-        x1 = gRightX + (s.d1 / maxBp) * sideW;
-      }
-      const sw = Math.max(3.5, Math.min(11, 2.5 + 1.8 * Math.log10(Math.max(1, s.dp || 1))));
-      geom.set(s.id, { ...s, x0, x1, y, sw });
+  let svg = `<svg class="gv-gfa-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Certified genomic context around ${esc(displayGene)}">`;
+
+  loci.forEach((loc, idx) => {
+    const totalBp = Math.max(1, loc.leftBp + geneLen + loc.rightBp);
+    // Center each track cleanly if multiple tracks differ in total certified length
+    const trackPx = (totalBp / maxSpanBp) * plotW;
+    const originX = padX + (plotW - trackPx) / 2;
+    const xOf = (relBp) => originX + ((relBp + loc.leftBp) / totalBp) * trackPx;
+
+    const midY = idx * trackH + 58;
+    const xLeftEnd = xOf(-loc.leftBp);
+    const xGene0 = xOf(0);
+    const xGene1 = xOf(geneLen);
+    const xRightEnd = xOf(geneLen + loc.rightBp);
+
+    if (idx > 0) {
+      svg += `<line x1="${padX}" y1="${idx * trackH + 4}" x2="${W - padX}" y2="${idx * trackH + 4}" stroke="#eee" stroke-width="1"/>`;
     }
-    return { geom, laneByCand };
-  };
-
-  const { geom: lGeom, laneByCand: lLanes } = assignSideLayout(uiGraph.leftSegs, lPaths, true);
-  const { geom: rGeom, laneByCand: rLanes } = assignSideLayout(uiGraph.rightSegs, rPaths, false);
-  const gLeftX = padX + sideW;
-  const gRightX = gLeftX + geneW;
-  const gSegId = `${uiGraph.gid}|GENE`;
-
-  let svg = `<svg class="gv-gfa-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Compacted GFA neighborhood graph around ${esc(displayGene)}">`;
-
-  // Subtle distance ruler ticks
-  const stepBp = maxBp >= 6000 ? 5000 : (maxBp >= 2000 ? 1000 : 500);
-  for (let d = stepBp; d <= maxBp; d += stepBp) {
-    const lx = (gLeftX - (d / maxBp) * sideW).toFixed(1);
-    const rx = (gRightX + (d / maxBp) * sideW).toFixed(1);
-    const lbl = d >= 1000 ? `${d / 1000}kb` : `${d}bp`;
-    svg += `<line x1="${lx}" y1="12" x2="${lx}" y2="${H - 22}" stroke="#eee" stroke-width="1"/>`;
-    svg += `<text x="${lx}" y="${H - 7}" text-anchor="middle" fill="#888" font-size="10">−${lbl}</text>`;
-    svg += `<line x1="${rx}" y1="12" x2="${rx}" y2="${H - 22}" stroke="#eee" stroke-width="1"/>`;
-    svg += `<text x="${rx}" y="${H - 7}" text-anchor="middle" fill="#888" font-size="10">+${lbl}</text>`;
-  }
-
-  // 0M blunt-end links (curved Bezier connectors at forks)
-  const epOf = (sid) => {
-    if (sid === gSegId) return { x0: gLeftX, x1: gRightX, y: midY };
-    return lGeom.get(sid) || rGeom.get(sid) || null;
-  };
-  for (const [u, v] of (uiGraph.links || [])) {
-    const a = epOf(u), b = epOf(v);
-    if (!a || !b) continue;
-    const xA = a.x1, yA = a.y, xB = b.x0, yB = b.y;
-    if (Math.abs(xA - xB) < 0.5 && Math.abs(yA - yB) < 0.5) continue;
-    const mx = ((xA + xB) / 2).toFixed(1);
-    svg += `<path d="M ${xA.toFixed(1)} ${yA.toFixed(1)} C ${mx} ${yA.toFixed(1)}, ${mx} ${yB.toFixed(1)}, ${xB.toFixed(1)} ${yB.toFixed(1)}" fill="none" stroke="#888" stroke-width="1.3" stroke-opacity="0.65"/>`;
-  }
-
-  // Flanking segments
-  for (const seg of [...lGeom.values(), ...rGeom.values()]) {
-    const x0 = Math.min(seg.x0, seg.x1), x1 = Math.max(seg.x0, seg.x1);
-    const lenPx = Math.max(2.5, x1 - x0);
-    const title = `${seg.id} · ${seg.ln.toLocaleString('en-US')} bp (${seg.d0}–${seg.d1} bp from gene) · ${seg.dp.toFixed(1)}× depth · ${seg.tp}`;
-    svg += `<line x1="${x0.toFixed(1)}" y1="${seg.y.toFixed(1)}" x2="${(x0 + lenPx).toFixed(1)}" y2="${seg.y.toFixed(1)}" stroke="${seg.cl}" stroke-width="${seg.sw.toFixed(1)}" stroke-linecap="butt"><title>${esc(title)}</title></line>`;
-  }
-
-  // Certified flanking features (directional ORF/MGE/replicon arrows & structural motifs)
-  if (hasFeats) {
-    const plottedMap = new Map();
-    for (const f of annotations) {
-      if (!f.certified) continue;
-      const isLeft = f.side === 'left';
-      const geom = isLeft ? lGeom : rGeom;
-      const lanes = isLeft ? lLanes : rLanes;
-
-      // Locate primary GFA segment carrying this feature so shared-trunk features sit on the trunk lane
-      let bestSeg = null;
-      let bestOv = -1;
-      for (const seg of geom.values()) {
-        if (!(seg.cands || []).includes(f.candId)) continue;
-        const ov = Math.min(f.dFar, seg.d1) - Math.max(f.dNear, seg.d0);
-        if (ov > bestOv) {
-          bestOv = ov;
-          bestSeg = seg;
-        }
-      }
-      const laneKey = bestSeg ? bestSeg.id : `${f.side}:${f.candId}`;
-      const y = bestSeg ? bestSeg.y : (lanes.get(f.candId) ?? midY);
-      const dedupKey = `${f.side}|${laneKey}|${f.dNear}|${f.dFar}|${f.strand}|${f.gene}|${f.cat}`;
-      let item = plottedMap.get(dedupKey);
-      if (!item) {
-        let xStart, xEnd;
-        if (isLeft) {
-          xStart = gLeftX - (Math.min(f.dFar, maxBp) / maxBp) * sideW;
-          xEnd = gLeftX - (Math.min(f.dNear, maxBp) / maxBp) * sideW;
-        } else {
-          xStart = gRightX + (Math.min(f.dNear, maxBp) / maxBp) * sideW;
-          xEnd = gRightX + (Math.min(f.dFar, maxBp) / maxBp) * sideW;
-        }
-        item = { f, xStart, xEnd, y, cands: new Set([f.candId]) };
-        plottedMap.set(dedupKey, item);
-      } else {
-        item.cands.add(f.candId);
-      }
+    if (loci.length > 1) {
+      const pairNote = !loc.paired ? ' · unphased flanks' : (loc.pairTier && PAIR_TIER_LABELS[loc.pairTier] ? ` · ${PAIR_TIER_LABELS[loc.pairTier]}` : '');
+      svg += `<text x="${padX}" y="${idx * trackH + 18}" fill="#64748b" font-size="10" font-weight="600">Certified locus #${loc.index}${esc(pairNote)}</text>`;
     }
 
-    const plotted = [...plottedMap.values()];
-    // Draw unannotated ORFs first, then named CDS/MGEs, then structural motifs on top
-    plotted.sort((a, b) => {
-      const rank = (x) => (x.f.layer === 'motif' ? 2 : (x.f.cat === 'hypothetical' ? 0 : 1));
-      return rank(a) - rank(b) || (a.xStart - b.xStart);
+    // Certified DNA backbone (strictly within certified boundaries)
+    svg += `<line x1="${xLeftEnd.toFixed(1)}" y1="${midY}" x2="${xRightEnd.toFixed(1)}" y2="${midY}" stroke="#94a3b8" stroke-width="2.4" stroke-linecap="round"/>`;
+
+    // Left & right certified end-caps (double bar for repeat boundary, clean tick otherwise)
+    if (loc.leftBp > 0) {
+      const isRep = loc.leftStop === 'another_locus_on_the_path';
+      svg += `<line x1="${xLeftEnd.toFixed(1)}" y1="${midY - 7}" x2="${xLeftEnd.toFixed(1)}" y2="${midY + 7}" stroke="#64748b" stroke-width="1.6"/>`;
+      if (isRep) {
+        svg += `<line x1="${(xLeftEnd + 3).toFixed(1)}" y1="${midY - 7}" x2="${(xLeftEnd + 3).toFixed(1)}" y2="${midY + 7}" stroke="#64748b" stroke-width="1.4"/>`;
+      }
+      const capLbl = `−${fmtBp(loc.leftBp)}${isRep ? ' (repeat)' : ''}`;
+      svg += `<text x="${Math.max(6, xLeftEnd).toFixed(1)}" y="${midY + 21}" text-anchor="start" fill="#64748b" font-size="9.5">${esc(capLbl)}</text>`;
+    }
+    if (loc.rightBp > 0) {
+      const isRep = loc.rightStop === 'another_locus_on_the_path';
+      svg += `<line x1="${xRightEnd.toFixed(1)}" y1="${midY - 7}" x2="${xRightEnd.toFixed(1)}" y2="${midY + 7}" stroke="#64748b" stroke-width="1.6"/>`;
+      if (isRep) {
+        svg += `<line x1="${(xRightEnd - 3).toFixed(1)}" y1="${midY - 7}" x2="${(xRightEnd - 3).toFixed(1)}" y2="${midY + 7}" stroke="#64748b" stroke-width="1.4"/>`;
+      }
+      const capLbl = `+${fmtBp(loc.rightBp)}${isRep ? ' (repeat)' : ''}`;
+      svg += `<text x="${Math.min(W - 6, xRightEnd).toFixed(1)}" y="${midY + 21}" text-anchor="end" fill="#64748b" font-size="9.5">${esc(capLbl)}</text>`;
+    }
+
+    // Draw certified flanking genes & structural motifs at exact linear bp scale
+    const orderedDraw = [...loc.features].sort((a, b) => {
+      const r = (f) => (f.layer === 'motif' ? 2 : (f.cat === 'hypothetical' ? 0 : 1));
+      return r(a) - r(b) || (a.relStart - b.relStart);
     });
 
-    for (const it of plotted) {
-      const { f, xStart, xEnd, y, cands } = it;
+    const labelItems = [];
+    for (const f of orderedDraw) {
       const st = featStyle(f.cat);
-      const sideWord = f.side === 'left' ? 'upstream (5′)' : 'downstream (3′)';
-      const candList = [...cands].join(', ');
+      const xStart = xOf(f.relStart);
+      const xEnd = xOf(f.relEnd);
+      const isHypo = f.cat === 'hypothetical';
+      const posWord = f.side === 'left'
+        ? `−${f.dFar.toLocaleString('en-US')}…−${f.dNear.toLocaleString('en-US')} bp upstream (5′)`
+        : `+${f.dNear.toLocaleString('en-US')}…+${f.dFar.toLocaleString('en-US')} bp downstream (3′)`;
       const matchBits = [];
       if (f.pident != null) matchBits.push(`${f.pident.toFixed(1)}% ${f.idKind === 'motif' ? 'motif' : (f.idKind || 'id')}`);
       if (f.cov != null && f.idKind !== 'motif') matchBits.push(`${f.cov.toFixed(0)}% cov`);
       if (f.evalue != null) matchBits.push(`E=${f.evalue.toExponential(1)}`);
-      else if (f.bitscore != null && f.cat === 'hypothetical') matchBits.push(`Prodigal score ${f.bitscore}`);
       if (f.src) matchBits.push(f.src);
 
       const tipLines = [
         `${f.gene || f.type} (${f.strand || '+'}) · ${st.label}`,
         f.product || '',
-        `${f.dNear.toLocaleString('en-US')}–${f.dFar.toLocaleString('en-US')} bp ${sideWord} · path ${candList}`,
+        posWord,
         matchBits.join(' · '),
       ].filter(Boolean);
       const tipAttr = esc(tipLines.join('\n'));
-      const clsHypo = f.cat === 'hypothetical' ? ' gv-svg-hypo' : '';
+      const clsHypo = isHypo ? ' gv-svg-hypo' : '';
 
       if (f.layer === 'motif') {
         const cx = (xStart + xEnd) / 2;
-        const hw = Math.max(3.5, (xEnd - xStart) / 2);
-        const hh = 6.2;
-        const pts = `${cx.toFixed(1)},${(y - hh).toFixed(1)} ${(cx + hw).toFixed(1)},${y.toFixed(1)} ${cx.toFixed(1)},${(y + hh).toFixed(1)} ${(cx - hw).toFixed(1)},${y.toFixed(1)}`;
-        svg += `<polygon class="gv-svg-feat${clsHypo}" data-feat-tip="${tipAttr}" points="${pts}" fill="${st.color}" stroke="#fff" stroke-width="0.9"><title>${tipAttr}</title></polygon>`;
+        const hw = Math.max(4, (xEnd - xStart) / 2);
+        const hh = 7.5;
+        const pts = `${cx.toFixed(1)},${(midY - hh).toFixed(1)} ${(cx + hw).toFixed(1)},${midY.toFixed(1)} ${cx.toFixed(1)},${(midY + hh).toFixed(1)} ${(cx - hw).toFixed(1)},${midY.toFixed(1)}`;
+        svg += `<polygon class="gv-svg-feat${clsHypo}" data-feat-tip="${tipAttr}" points="${pts}" fill="${st.color}" stroke="#fff" stroke-width="1"><title>${tipAttr}</title></polygon>`;
       } else {
-        const w = Math.max(4.5, xEnd - xStart);
-        const cx = (xStart + xEnd) / 2;
-        const x0 = xEnd - xStart < 4.5 ? cx - w / 2 : xStart;
+        const rawW = xEnd - xStart;
+        const w = Math.max(5.5, rawW);
+        const x0 = rawW < 5.5 ? (xStart + xEnd) / 2 - w / 2 : xStart;
         const x1 = x0 + w;
-        const hh = f.cat === 'hypothetical' ? 4.3 : 5.6;
-        const headW = Math.min(6.5, w * 0.55);
+        const hh = isHypo ? 5.8 : 7.8;
+        const headW = Math.min(8.5, w * 0.52);
         let pts;
         if (f.strand === '-') {
           const nx = x0 + headW;
-          pts = `${x0.toFixed(1)},${y.toFixed(1)} ${nx.toFixed(1)},${(y - hh).toFixed(1)} ${x1.toFixed(1)},${(y - hh).toFixed(1)} ${x1.toFixed(1)},${(y + hh).toFixed(1)} ${nx.toFixed(1)},${(y + hh).toFixed(1)}`;
+          pts = `${x0.toFixed(1)},${midY.toFixed(1)} ${nx.toFixed(1)},${(midY - hh).toFixed(1)} ${x1.toFixed(1)},${(midY - hh).toFixed(1)} ${x1.toFixed(1)},${(midY + hh).toFixed(1)} ${nx.toFixed(1)},${(midY + hh).toFixed(1)}`;
         } else {
           const nx = x1 - headW;
-          pts = `${x0.toFixed(1)},${(y - hh).toFixed(1)} ${nx.toFixed(1)},${(y - hh).toFixed(1)} ${x1.toFixed(1)},${y.toFixed(1)} ${nx.toFixed(1)},${(y + hh).toFixed(1)} ${x0.toFixed(1)},${(y + hh).toFixed(1)}`;
+          pts = `${x0.toFixed(1)},${(midY - hh).toFixed(1)} ${nx.toFixed(1)},${(midY - hh).toFixed(1)} ${x1.toFixed(1)},${midY.toFixed(1)} ${nx.toFixed(1)},${(midY + hh).toFixed(1)} ${x0.toFixed(1)},${(midY + hh).toFixed(1)}`;
         }
-        svg += `<polygon class="gv-svg-feat${clsHypo}" data-feat-tip="${tipAttr}" points="${pts}" fill="${st.color}" fill-opacity="${f.cat === 'hypothetical' ? '0.78' : '0.94'}" stroke="#fff" stroke-width="0.8"><title>${tipAttr}</title></polygon>`;
+        const strokeCol = isHypo ? '#94a3b8' : '#ffffff';
+        svg += `<polygon class="gv-svg-feat${clsHypo}" data-feat-tip="${tipAttr}" points="${pts}" fill="${st.color}" stroke="${strokeCol}" stroke-width="0.95"><title>${tipAttr}</title></polygon>`;
+      }
+
+      if (!isHypo && f.gene && f.gene !== 'orf') {
+        labelItems.push({ f, st, cx: (xStart + xEnd) / 2, spanW: xEnd - xStart });
       }
     }
 
-    // Place crisp non-overlapping text labels above named features sorted by biological priority
-    const labelCandidates = plotted
-      .filter(it => it.f.cat !== 'hypothetical' && it.f.gene && it.f.gene !== 'orf')
-      .sort((a, b) => (featStyle(a.f.cat).prio - featStyle(b.f.cat).prio) || ((b.xEnd - b.xStart) - (a.xEnd - a.xStart)));
+    // Focal gene arrow at exact linear scale [xGene0, xGene1]
+    const gRawW = xGene1 - xGene0;
+    const gW = Math.max(16, gRawW);
+    const gx0 = gRawW < 16 ? (xGene0 + xGene1) / 2 - gW / 2 : xGene0;
+    const gx1 = gx0 + gW;
+    const ghh = 9.5;
+    const gHead = Math.min(10, gW * 0.48);
+    const gnx = gx1 - gHead;
+    const gTitle = `${displayGene} (focal gene) · ${geneLen.toLocaleString('en-US')} bp${geneDepth ? ` · ${geneDepth.toFixed(1)}× depth` : ''}`;
+    svg += `<polygon class="gv-svg-feat" data-feat-tip="${esc(gTitle)}" points="${gx0.toFixed(1)},${(midY - ghh).toFixed(1)} ${gnx.toFixed(1)},${(midY - ghh).toFixed(1)} ${gx1.toFixed(1)},${midY.toFixed(1)} ${gnx.toFixed(1)},${(midY + ghh).toFixed(1)} ${gx0.toFixed(1)},${(midY + ghh).toFixed(1)}" fill="#d95f02" stroke="#fff" stroke-width="1.1"><title>${esc(gTitle)}</title></polygon>`;
 
-    const occupiedByLane = new Map(); // roundedY -> [[xMin, xMax], ...]
-    for (const it of labelCandidates) {
-      const rawLbl = it.f.gene;
-      const lbl = rawLbl.length > 13 ? rawLbl.slice(0, 12) + '…' : rawLbl;
-      const estW = lbl.length * 5.6 + 6;
-      const cx = (it.xStart + it.xEnd) / 2;
-      const lx0 = cx - estW / 2;
-      const lx1 = cx + estW / 2;
-      // Avoid clipping page edges or colliding with the central focal gene box
-      if (lx0 < 4 || lx1 > W - 4) continue;
-      if (lx1 > gLeftX - 4 && lx0 < gRightX + 4 && Math.abs(it.y - midY) < 18) continue;
+    // Reserve label space for focal gene above the track first
+    const focalCx = (gx0 + gx1) / 2;
+    const focalLbl = displayGene.length > 16 ? displayGene.slice(0, 15) + '…' : displayGene;
+    const focalEstW = focalLbl.length * 6.2 + 10;
+    svg += `<text class="gv-svg-lbl" x="${focalCx.toFixed(1)}" y="${(midY - 14).toFixed(1)}" text-anchor="middle" fill="#b34700" font-size="10.5" font-weight="700">${esc(focalLbl)}</text>`;
 
-      const laneId = Math.round(it.y / 14);
-      const occ = occupiedByLane.get(laneId) || [];
-      if (occ.some(([a, b]) => lx0 < b && lx1 > a)) continue;
-      occ.push([lx0 - 3, lx1 + 3]);
-      occupiedByLane.set(laneId, occ);
+    // Two-tier staggered label layout (Tier 0: above track, Tier 1: above-high, Tier 2: below track)
+    // so neighboring operon genes never overlap each other or end-cap labels
+    const tiers = [
+      { y: midY - 14, tickY0: midY - 8.5, tickY1: midY - 12, occ: [[focalCx - focalEstW / 2 - 4, focalCx + focalEstW / 2 + 4]] },
+      { y: midY - 27, tickY0: midY - 8.5, tickY1: midY - 24, occ: [] },
+      { y: midY + 21, tickY0: midY + 8.5, tickY1: midY + 13, occ: [
+        ...(loc.leftBp > 0 ? [[xLeftEnd - 4, xLeftEnd + 78]] : []),
+        ...(loc.rightBp > 0 ? [[xRightEnd - 78, xRightEnd + 4]] : []),
+      ] },
+    ];
 
-      const ly = (it.y - 8.2).toFixed(1);
-      svg += `<text class="gv-svg-lbl" x="${cx.toFixed(1)}" y="${ly}" text-anchor="middle" fill="#222" font-size="9.5" font-weight="600">${esc(lbl)}</text>`;
+    labelItems.sort((a, b) => (a.st.prio - b.st.prio) || (b.spanW - a.spanW));
+    for (const it of labelItems) {
+      const rawName = it.f.gene;
+      const lbl = rawName.length > 15 ? rawName.slice(0, 14) + '…' : rawName;
+      const pillW = it.st.isMge ? (lbl.length * 5.7 + 12) : (lbl.length * 5.5 + 6);
+      const lx0 = Math.max(6, Math.min(W - 6 - pillW, it.cx - pillW / 2));
+      const lx1 = lx0 + pillW;
+      const lcx = (lx0 + lx1) / 2;
+
+      let chosen = null;
+      for (const t of tiers) {
+        if (!t.occ.some(([a, b]) => lx0 < b && lx1 > a)) {
+          chosen = t;
+          break;
+        }
+      }
+      if (!chosen) continue;
+      chosen.occ.push([lx0 - 4, lx1 + 4]);
+
+      // Subtle leader tick when staggered onto upper or lower tier
+      if (chosen !== tiers[0] || Math.abs(lcx - it.cx) > 6) {
+        svg += `<line x1="${it.cx.toFixed(1)}" y1="${chosen.tickY0.toFixed(1)}" x2="${lcx.toFixed(1)}" y2="${chosen.tickY1.toFixed(1)}" stroke="#cbd5e1" stroke-width="0.9"/>`;
+      }
+      if (it.st.isMge) {
+        // Subtle tinted tag pill around mobile-element gene labels on the map
+        const boxY = chosen.y - 9.2;
+        svg += `<rect x="${lx0.toFixed(1)}" y="${boxY.toFixed(1)}" width="${pillW.toFixed(1)}" height="12.2" rx="5.5" fill="#fff" stroke="${it.st.color}" stroke-width="0.9" stroke-opacity="0.75"/>`;
+        svg += `<text x="${lcx.toFixed(1)}" y="${chosen.y.toFixed(1)}" text-anchor="middle" fill="${it.st.text}" font-size="9.5" font-weight="600" pointer-events="none">${esc(lbl)}</text>`;
+      } else {
+        svg += `<text class="gv-svg-lbl" x="${lcx.toFixed(1)}" y="${chosen.y.toFixed(1)}" text-anchor="middle" fill="${it.st.text}" font-size="9.5" font-weight="500">${esc(lbl)}</text>`;
+      }
     }
-  }
+  });
 
-  // Central focal gene arrow (5' -> 3')
-  const gh = 22;
-  const gy0 = midY - gh / 2, gy1 = midY + gh / 2;
-  const tipX = gRightX, notchX = gRightX - 10;
-  const gTitle = `${displayGene} · ${uiGraph.geneLen.toLocaleString('en-US')} bp · ${uiGraph.geneDepth.toFixed(1)}× depth`;
-  svg += `<polygon points="${gLeftX.toFixed(1)},${gy0.toFixed(1)} ${notchX.toFixed(1)},${gy0.toFixed(1)} ${tipX.toFixed(1)},${midY.toFixed(1)} ${notchX.toFixed(1)},${gy1.toFixed(1)} ${gLeftX.toFixed(1)},${gy1.toFixed(1)}" fill="#d95f02"><title>${esc(gTitle)}</title></polygon>`;
-  const shortLbl = displayGene.length > 14 ? displayGene.slice(0, 13) + '…' : displayGene;
-  svg += `<text x="${((gLeftX + notchX) / 2).toFixed(1)}" y="${(midY + 4).toFixed(1)}" text-anchor="middle" fill="#fff" font-size="11" font-weight="600">${esc(shortLbl)}</text>`;
+  // Clean bottom scale bar (100 bp / 500 bp / 1 kb / 2 kb / 5 kb)
+  const barBp = maxSpanBp >= 12000 ? 2000 : maxSpanBp >= 4000 ? 1000 : maxSpanBp >= 1500 ? 500 : 200;
+  const barPx = (barBp / maxSpanBp) * plotW;
+  const bx0 = W - padX - barPx;
+  const bx1 = W - padX;
+  const by = H - 11;
+  svg += `<line x1="${bx0.toFixed(1)}" y1="${by}" x2="${bx1.toFixed(1)}" y2="${by}" stroke="#64748b" stroke-width="1.5"/>`;
+  svg += `<line x1="${bx0.toFixed(1)}" y1="${by - 3}" x2="${bx0.toFixed(1)}" y2="${by + 3}" stroke="#64748b" stroke-width="1.5"/>`;
+  svg += `<line x1="${bx1.toFixed(1)}" y1="${by - 3}" x2="${bx1.toFixed(1)}" y2="${by + 3}" stroke="#64748b" stroke-width="1.5"/>`;
+  svg += `<text x="${((bx0 + bx1) / 2).toFixed(1)}" y="${by - 4}" text-anchor="middle" fill="#64748b" font-size="9.5">${esc(fmtBp(barBp))}</text>`;
+  svg += `<text x="${padX}" y="${by + 3}" fill="#94a3b8" font-size="9.5">5′ → 3′ certified DNA scale</text>`;
+
   svg += '</svg>';
   return svg;
 }
 
-function bindContextPanelActions(overlay, context, displayGene) {
-  const { entry, id, annotations = [] } = context;
+function bindContextPanelActions(overlay, context, displayGene, consensus = '') {
+  const rawGeneSeq = (context.geneSeq || consensus || '').replace(/[^A-Za-z]/g, '').toUpperCase();
+  const geneLen = rawGeneSeq.length || context.meta?.length || context.uiGraph?.geneLen || 900;
+  const loci = buildCertifiedLoci(context, rawGeneSeq, geneLen);
+
   const copyAll = overlay.querySelector('.gv-copy-flanks');
-  if (copyAll) {
+  if (copyAll && loci.length) {
     copyAll.addEventListener('click', () => {
       const lines = [];
-      for (const sd of ['left', 'right']) {
-        for (const p of (entry?.[sd]?.paths || [])) {
-          lines.push(`>${id}|${sd}|${p.id} len=${p.flank_len} certain=${p.context_len} depth=${Math.round(p.depth)} stop=${p.stop}`);
-          for (let i = 0; i < p.flank.length; i += 80) lines.push(p.flank.slice(i, i + 80));
-        }
+      for (const loc of loci) {
+        const hdr = `>${context.id}|certified_locus_${loc.index} len=${loc.stitchedSeq.length} upstream_certified=${loc.leftBp} gene=${geneLen} downstream_certified=${loc.rightBp}`;
+        lines.push(hdr);
+        for (let i = 0; i < loc.stitchedSeq.length; i += 80) lines.push(loc.stitchedSeq.slice(i, i + 80));
       }
       navigator.clipboard?.writeText(lines.join('\n') + '\n').then(() => {
         copyAll.textContent = 'Copied';
-        setTimeout(() => { copyAll.textContent = 'Copy flanks FASTA'; }, 1200);
+        setTimeout(() => { copyAll.textContent = 'Copy certified FASTA'; }, 1200);
       });
-    });
-  }
-
-  const dlGfa = overlay.querySelector('.gv-dl-gfa');
-  if (dlGfa && context.gfaSlice) {
-    dlGfa.addEventListener('click', () => {
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([context.gfaSlice], { type: 'text/plain' }));
-      a.download = `${displayGene.replace(/[^A-Za-z0-9._-]+/g, '_')}.gfa`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
     });
   }
 
@@ -884,24 +1010,32 @@ function bindContextPanelActions(overlay, context, displayGene) {
     dlGff.addEventListener('click', () => {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([context.gffSlice], { type: 'text/plain' }));
-      a.download = `${displayGene.replace(/[^A-Za-z0-9._-]+/g, '_')}_annotations.gff3`;
+      a.download = `${displayGene.replace(/[^A-Za-z0-9._-]+/g, '_')}_certified_context.gff3`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 10000);
     });
   }
 
   const copyFeats = overlay.querySelector('.gv-copy-feats');
-  if (copyFeats && annotations.length) {
+  if (copyFeats) {
     copyFeats.addEventListener('click', () => {
-      const hdr = 'gene\tside\tpath_id\tfrom_gene_bp\tto_gene_bp\tstrand\ttype\tfeature\tcategory\tidentity_pct\tcoverage_pct\tsource_db\tproduct\tcertified';
-      const rows = annotations.map(f => [
-        displayGene, f.side, f.candId, f.dNear, f.dFar, f.strand || '+', f.type,
-        f.gene || '', f.cat || '', f.pident ?? '', f.cov ?? '', f.src || '',
-        (f.product || '').replace(/[\t\r\n]+/g, ' '), 'yes',
-      ].join('\t'));
+      const hdr = 'focal_gene\tlocus\tside\tfrom_gene_bp\tto_gene_bp\tstrand\tgene\tmobile_element\tcategory\tidentity_pct\tcoverage_pct\tsource_db\tproduct';
+      const rows = [];
+      for (const loc of loci) {
+        for (const f of loc.features) {
+          rows.push([
+            displayGene, loc.index, f.side === 'left' ? 'upstream' : 'downstream',
+            f.dNear, f.dFar, f.strand || '+', f.gene || f.type,
+            MGE_CATS.has(f.cat) ? 'yes' : 'no',
+            featStyle(f.cat).label,
+            f.pident ?? '', f.cov ?? '', f.src || '',
+            (f.product || '').replace(/[\t\r\n]+/g, ' '),
+          ].join('\t'));
+        }
+      }
       navigator.clipboard?.writeText([hdr, ...rows].join('\n') + '\n').then(() => {
         copyFeats.textContent = 'Copied';
-        setTimeout(() => { copyFeats.textContent = 'Copy features TSV'; }, 1200);
+        setTimeout(() => { copyFeats.textContent = 'Copy genes TSV'; }, 1200);
       });
     });
   }
@@ -936,22 +1070,6 @@ function bindContextPanelActions(overlay, context, displayGene) {
     });
     wrap.addEventListener('pointerleave', () => { tipEl.hidden = true; });
   }
-
-  overlay.querySelectorAll('.gv-copy-one').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const sd = btn.dataset.side;
-      const idx = Number(btn.dataset.idx);
-      const p = entry?.[sd]?.paths?.[idx];
-      if (!p) return;
-      const lines = [`>${id}|${sd}|${p.id} len=${p.flank_len} certain=${p.context_len} depth=${Math.round(p.depth)} stop=${p.stop}`];
-      for (let i = 0; i < p.flank.length; i += 80) lines.push(p.flank.slice(i, i + 80));
-      const orig = btn.textContent;
-      navigator.clipboard?.writeText(lines.join('\n') + '\n').then(() => {
-        btn.textContent = 'Copied';
-        setTimeout(() => { btn.textContent = orig; }, 1200);
-      });
-    });
-  });
 }
 
 // ── util ──
