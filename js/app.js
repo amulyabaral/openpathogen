@@ -43,6 +43,7 @@ const state = {
   removeHost: false,   // remove human reads (Deacon) before the databases
   hostCached: false,   // the human index is in the IndexedDB cache
   runContext: true,    // reconstruct certified flanking DNA + GFA with ARGjacent (paired-end)
+  keepIntermediates: false, // compress & retain fastp/Deacon .fastq.gz for download (off by default for speed)
 };
 
 // The results on screen: files for the ZIP, the report (for species
@@ -196,8 +197,18 @@ function setupRunOptions() {
   }
   setupDbSelect();
   setupHostOption();
+  setupIntermediatesOption();
   setupContextOption();
   refreshFastpPanel();
+}
+
+function setupIntermediatesOption() {
+  const cb = document.getElementById('opt-intermediates');
+  if (!cb) return;
+  cb.checked = state.keepIntermediates;
+  cb.addEventListener('change', () => {
+    state.keepIntermediates = cb.checked;
+  });
 }
 
 function setupContextOption() {
@@ -1206,16 +1217,25 @@ async function doRun() {
     }
     const inputNames = files.map(f => f.name);
     const runContext = state.readType === 'paired' && state.runContext;
+    const keepIntermediates = !!document.getElementById('opt-intermediates')?.checked;
+    state.keepIntermediates = keepIntermediates;
     const result = await runComprehensive(files, state.readType, {
-      onStep, runQc, removeHost, runContext, dbKeys: selectedDbs(), thresholds, fastpOptions, species: state.species,
+      onStep, runQc, removeHost, runContext, keepIntermediates, dbKeys: selectedDbs(), thresholds, fastpOptions, species: state.species,
       sampleName: sampleNameOf(inputNames),
       tmpRunId: activeTmpRun?.id || null,
       log: (msg, level) => term.push(msg, level),
       // Progress within a step shows in the status line only, not the log.
       onProgress: (text) => { if (statusText) statusText.textContent = stepPrefix + text; },
     });
+    if (!keepIntermediates) {
+      // Uncompressed OPFS working files have served their purpose; reclaim
+      // temporary storage immediately and ensure on-demand ARGjacent falls
+      // back to the user's live input Files rather than deleted OPFS handles.
+      releaseActiveTmpRun();
+      result.analysisFiles = files;
+    }
     renderComprehensive(result, {
-      runQc, removeHost, runContext, thresholds, readType: state.readType, inputNames,
+      runQc, removeHost, runContext, keepIntermediates, thresholds, readType: state.readType, inputNames,
       pointRun: { selected: selectedDbs().includes('pointfinder'), species: state.species },
     });
     document.getElementById('workspace').classList.add('show-results');
@@ -1307,7 +1327,9 @@ function renderComprehensive({ qc, qcHtml, qcReads, host, context, analysisFiles
           ? (hostRan
             ? 'Clean reads are the trimmed FASTQs, before human reads were removed.'
             : 'Clean reads are the trimmed FASTQs the databases were run against, covering the whole sample.')
-          : 'Nanopore mode: fastp reported quality statistics only; reads were not trimmed or filtered.'} report.json records the exact fastp command and every filtering statistic.</p>` : ''}
+          : (readType === 'nanopore'
+            ? 'Nanopore mode: fastp reported quality statistics only; reads were not trimmed or filtered.'
+            : 'Trimmed reads were passed uncompressed to alignment and discarded afterwards for speed (tick "Keep intermediate FASTQ files for download" in Settings to save them as .fastq.gz).')} report.json records the exact fastp command and every filtering statistic.</p>` : ''}
       </div>
     </details>`;
   }
@@ -1336,7 +1358,7 @@ function renderComprehensive({ qc, qcHtml, qcReads, host, context, analysisFiles
           ${readBtns}
           <button class="qc-dl-btn" type="button" data-host-dl="summary">deacon_summary.json ↓</button>
         </div>
-        <p class="opt-note">A read counts as human when at least 2 of its minimizers, and 1% of them, are in the human pangenome index. Paired reads are judged and removed together. The databases were run on the remaining reads.</p>` : `
+        <p class="opt-note">A read counts as human when at least 2 of its minimizers, and 1% of them, are in the human pangenome index. Paired reads are judged and removed together. The databases were run on the remaining reads.${(host?.reads || []).length ? '' : ' Filtered FASTQ files were passed uncompressed to alignment and discarded afterwards for speed (tick "Keep intermediate FASTQ files for download" in Settings to save them as .fastq.gz).'}</p>` : `
         <p class="qc-verdict qc-warn">Human read removal failed (${esc(host?.error || 'unknown error')}). The databases were run on all reads.</p>`}
       </div>
     </details>`;
@@ -1657,6 +1679,7 @@ function bindArgjacentCard(area) {
       runBtn.disabled = true;
       runBtn.innerHTML = '<span class="spinner"></span>Running ARGjacent…';
       let wakeLock = null;
+      const createdTmp = !activeTmpRun;
       try {
         if (!activeTmpRun) activeTmpRun = await acquireTmpRun();
         wakeLock = await acquireWakeLock();
@@ -1678,6 +1701,7 @@ function bindArgjacentCard(area) {
         term.push('ARGjacent error: ' + err.message, 'error');
         expandLogs();
       } finally {
+        if (createdTmp) releaseActiveTmpRun();
         try { await wakeLock?.release(); } catch (_) {}
       }
     }

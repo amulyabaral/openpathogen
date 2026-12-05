@@ -14,6 +14,7 @@ import {
   pointfinderSpecies, loadPointFinderManifest, loadCatalogue, pointfinderDatabase, evaluatePointFinder,
 } from './pointfinder.js';
 import { runArgjacentForResults } from './argjacent.js';
+import { deleteTmpFiles } from './opfs-tmp.js';
 
 export const COMPREHENSIVE_DBS = [
   { key: 'resfinder', label: 'Resistance genes (ResFinder)', kind: 'amr' },
@@ -23,9 +24,9 @@ export const COMPREHENSIVE_DBS = [
   { key: 'pointfinder', label: 'Point mutations (PointFinder)', kind: 'point' },
 ];
 
-export function runFastp(files, { paired, nanopore, options, tmpRunId = null } = {}) {
+export function runFastp(files, { paired, nanopore, options, tmpRunId = null, keepIntermediates = false } = {}) {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL(`./fastp-runner.worker.js?v=wasm32c&engine=${ENGINE}`, import.meta.url));
+    const worker = new Worker(new URL(`./fastp-runner.worker.js?v=wasm32d&engine=${ENGINE}`, import.meta.url));
     worker.onmessage = (e) => {
       const m = e.data;
       if (m.type === 'log') {
@@ -43,7 +44,7 @@ export function runFastp(files, { paired, nanopore, options, tmpRunId = null } =
       reject(new Error(err.message || 'fastp worker crashed'));
     };
     const threads = nanopore ? threadCount(1) : 1;
-    worker.postMessage({ type: 'run', files, paired, nanopore, options, tmpRunId, engine: ENGINE, threads });
+    worker.postMessage({ type: 'run', files, paired, nanopore, options, tmpRunId, keepIntermediates, engine: ENGINE, threads });
   });
 }
 
@@ -52,7 +53,7 @@ export function setFastpLog(fn) { fastpLog = fn; }
 
 export async function runComprehensive(files, readType, {
   onStep, onProgress, log, runQc = true, removeHost = false, runContext = false, flankBp = 10000,
-  sampleName = 'sample', dbKeys, thresholds, fastpOptions, species = '', tmpRunId = null,
+  keepIntermediates = false, sampleName = 'sample', dbKeys, thresholds, fastpOptions, species = '', tmpRunId = null,
 } = {}) {
   const paired = readType === 'paired';
   const nanopore = readType === 'nanopore';
@@ -80,7 +81,7 @@ export async function runComprehensive(files, readType, {
   if (runQc) {
     step('Quality control (fastp)…');
     try {
-      const out = await runFastp(files, { paired, nanopore, options: fastpOptions, tmpRunId });
+      const out = await runFastp(files, { paired, nanopore, options: fastpOptions, tmpRunId, keepIntermediates });
       qc = out.report;
       qcHtml = out.html || null;
       qcReads = out.reads || [];
@@ -99,9 +100,10 @@ export async function runComprehensive(files, readType, {
     const label = 'Removing human reads (Deacon)…';
     step(label);
     const inputs = analysisFiles;
+    const hostExt = keepIntermediates ? '.fastq.gz' : '.fastq';
     const names = inputs.length === 2
-      ? [`${sampleName}_nohuman_1.fastq.gz`, `${sampleName}_nohuman_2.fastq.gz`]
-      : [`${sampleName}_nohuman.fastq.gz`];
+      ? [`${sampleName}_nohuman_1${hostExt}`, `${sampleName}_nohuman_2${hostExt}`]
+      : [`${sampleName}_nohuman${hostExt}`];
     // The equivalent native command, so the step can be reproduced.
     const outArgs = names.length === 2 ? `-o ${names[0]} -O ${names[1]}` : `-o ${names[0]}`;
     log?.(`$ deacon filter --deplete --abs-threshold ${HOST_THRESHOLDS.absThreshold} --rel-threshold ${HOST_THRESHOLDS.relThreshold} `
@@ -110,14 +112,21 @@ export async function runComprehensive(files, readType, {
       const out = await removeHumanReads(inputs, {
         names,
         tmpRunId,
+        keepIntermediates,
         onProgress: (done, all) => onProgress?.(`${label} ${Math.min(100, Math.round(100 * done / all))}%`),
         log,
       });
       const { readsIn, readsOut } = out.stats;
       log?.(`Removed ${(readsIn - readsOut).toLocaleString('en-US')} of ${readsIn.toLocaleString('en-US')} reads as human `
         + `(${fmtPct(readsIn ? (readsIn - readsOut) / readsIn : 0)}) in ${out.seconds.toFixed(1)}s. Index ${out.info}.`, 'ok');
-      host = { ...out, inputNames: inputs.map(f => f.name) };
+      host = { ...out, inputNames: inputs.map(f => f.name), outputNames: out.reads.map(f => f.name) };
       analysisFiles = out.reads;
+      // In fast mode, discard fastp's uncompressed intermediates as soon as
+      // Deacon has consumed them so OPFS never holds two uncompressed copies.
+      if (!keepIntermediates && qcReads?.length) {
+        await deleteTmpFiles(tmpRunId, qcReads.map(f => f.name));
+        qcReads = [];
+      }
     } catch (err) {
       host = { error: err.message };
       log?.(`Human read removal failed (${err.message}). The databases run on all reads.`, 'warn');
@@ -131,12 +140,15 @@ export async function runComprehensive(files, readType, {
   // decompression. Large Nanopore runs are alignment-bound (saturating all CPU
   // cores in one worker), so running them sequentially with full threads avoids
   // cache contention.
-  const inputBytes = analysisFiles.reduce((n, f) => n + (f?.size || 0), 0);
+  const effectiveInputBytes = analysisFiles.reduce(
+    (n, f) => n + (f?.size || 0) * (/\.gz$/i.test(f?.name || '') ? 1 : 0.3),
+    0,
+  );
   const cores = navigator.hardwareConcurrency || 4;
   const memGB = navigator.deviceMemory || 8;
   let concurrency = 1;
   if (ENGINE === 'wasm64' && dbs.length >= 2 && cores >= 4 && memGB >= 4) {
-    if (inputBytes <= 150 * 1024 * 1024) {
+    if (effectiveInputBytes <= 150 * 1024 * 1024) {
       concurrency = Math.min(dbs.length, Math.max(2, Math.floor(cores / 3)), 3);
     } else if (!nanopore) {
       concurrency = Math.min(dbs.length, cores >= 8 && memGB >= 8 ? 3 : 2);
@@ -201,8 +213,14 @@ export async function runComprehensive(files, readType, {
     }
   }
 
+  const usedFiltered = analysisFiles !== files;
+  if (!keepIntermediates) {
+    qcReads = [];
+    if (host) host.reads = [];
+  }
+
   onStep?.(total, total, 'Done');
-  return { qc, qcHtml, qcReads, host, context, analysisFiles, usedFiltered: analysisFiles !== files, results };
+  return { qc, qcHtml, qcReads, host, context, analysisFiles, usedFiltered, results };
 }
 
 // KMA against the species' PointFinder references, then every curated
@@ -240,7 +258,7 @@ export function hostSummary(host) {
   if (!host?.stats) return null;
   const { readsIn, readsOut, basesIn, basesOut } = host.stats;
   const [input, input2 = null] = host.inputNames;
-  const [output, output2 = null] = host.reads.map(f => f.name);
+  const [output, output2 = null] = host.outputNames || (host.reads || []).map(f => f.name);
   const ratio = (a, b) => (b ? a / b : 0);
   const kw = /k=(\d+), w=(\d+)/.exec(host.info || ''); // "k=31, w=61 (111,300,492 minimizers)"
   return {

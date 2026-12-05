@@ -232,8 +232,13 @@ export async function runAnalysis(files, dbKey, config = {}) {
     log(`Queued ${entry.originalName || entry.safeName} (${formatBytes(entry.file.size)})`, 'info');
   }
 
-  const totalInputBytes = files.reduce((n, f) => n + (f?.size || 0), 0);
-  const kmaEngine = pickKmaEngine(totalInputBytes);
+  // Scale plain .fastq sizes (~0.3x) so the 512 MB compressed-size wasm32
+  // fast-path cutoff treats uncompressed OPFS intermediates consistently.
+  const effectiveCompressedBytes = files.reduce(
+    (n, f) => n + (f?.size || 0) * (/\.gz$/i.test(f?.name || '') ? 1 : 0.3),
+    0,
+  );
+  const kmaEngine = pickKmaEngine(effectiveCompressedBytes);
   const threads = config.threads || threadCount(1, { nanopore: !!config.nanopore });
   const args = [];
   if (sample.type === 'paired') {

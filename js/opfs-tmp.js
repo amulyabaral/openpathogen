@@ -90,6 +90,22 @@ export async function acquireTmpRun() {
   };
 }
 
+// Delete specific temporary files inside an active run directory once the next
+// pipeline stage has finished reading them (used in fast mode when fastp feeds
+// Deacon so OPFS never holds both stages' uncompressed files at once).
+export async function deleteTmpFiles(tmpRunId, fileNames = []) {
+  if (!tmpRunId || !fileNames.length) return;
+  const tmpRoot = await getTmpRoot(false);
+  if (!tmpRoot) return;
+  try {
+    const runDir = await tmpRoot.getDirectoryHandle(tmpRunId, { create: false });
+    for (const name of fileNames) {
+      if (!name) continue;
+      try { await runDir.removeEntry(name); } catch (_) {}
+    }
+  } catch (_) {}
+}
+
 // Prevent display/system sleep during multi-hour metagenome runs. Re-acquires
 // automatically if the tab returns to visibility while the run is still active.
 export async function acquireWakeLock() {

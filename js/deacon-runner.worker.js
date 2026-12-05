@@ -8,21 +8,26 @@
  *
  * Job:   { type:'run', index: Uint8Array (transferred), files: [File, File?],
  *          names: [output name per file], tmpRunId?: string,
- *          absThreshold, relThreshold }
+ *          keepIntermediates?: boolean, absThreshold, relThreshold }
  * Posts: { type:'progress', done, total }   input bytes read so far
  *        { type:'done', reads: [File…], stats, info, seconds }
  *        { type:'error', message }
  *
- * Both input and output stream end-to-end: reads stream in from disk, are
- * decompressed, classified, and gzipped as they go, and kept chunks write
- * directly to OPFS FileSystemSyncAccessHandles (0 bytes of raw or filtered
- * FASTQ held in RAM, even on 50+ GB metagenomes).
+ * Streaming modes:
+ *   - Inputs read in 4 MiB FileReaderSync slices (cutting JS↔WASM boundary
+ *     calls ~64x vs default 64 KiB ReadableStream chunks on giant metagenomes).
+ *   - When keepIntermediates is false (default) and OPFS is active, kept reads
+ *     stream uncompressed (.fastq) directly to OPFS so Deacon skips gzip
+ *     encoding and downstream KMA + ARGjacent skip gzip decoding as well.
+ *   - When keepIntermediates is true, kept reads are gzipped (.fastq.gz) for
+ *     user download.
  */
 
 import init, { WasmIndex, FilterSession, PairedFilterSession } from '../deacon/deacon_wasm.js?v=0.18.0';
-import { createStreamingFileSink } from './opfs-tmp.js?v=0.18.1';
+import { createStreamingFileSink } from './opfs-tmp.js?v=0.18.2';
 
 const WASM_URL = new URL('../deacon/deacon_wasm_bg.wasm?v=0.18.0', import.meta.url);
+const READ_CHUNK_BYTES = 4 * 1024 * 1024;
 
 const post = (msg) => self.postMessage(msg);
 
@@ -30,6 +35,31 @@ const post = (msg) => self.postMessage(msg);
 async function isGzip(file) {
   const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
   return head.length >= 2 && head[0] === 0x1f && head[1] === 0x8b;
+}
+
+// Synchronous 4 MiB slice reader via FileReaderSync inside workers, with async
+// stream fallback for non-FileReaderSync environments.
+function createChunkReader(file) {
+  if (typeof FileReaderSync !== 'undefined' && typeof file.slice === 'function') {
+    const syncReader = new FileReaderSync();
+    let offset = 0;
+    const size = file.size;
+    return {
+      async read() {
+        if (offset >= size) return { done: true, value: null };
+        const end = Math.min(offset + READ_CHUNK_BYTES, size);
+        const ab = syncReader.readAsArrayBuffer(file.slice(offset, end));
+        offset = end;
+        return { done: false, value: new Uint8Array(ab) };
+      },
+      releaseLock() {},
+    };
+  }
+  const reader = file.stream().getReader();
+  return {
+    read: () => reader.read(),
+    releaseLock: () => reader.releaseLock(),
+  };
 }
 
 // Reports the bytes read at most every 250 ms.
@@ -46,11 +76,29 @@ function progressReporter(total) {
   };
 }
 
-async function filterSingle(index, file, name, opts, onBytes, tmpRunId) {
+function stripGz(name) {
+  return String(name || 'reads.fastq').replace(/\.gz$/i, '');
+}
+
+function ensureGz(name) {
+  const s = String(name || 'reads.fastq.gz');
+  return /\.gz$/i.test(s) ? s : `${s}.gz`;
+}
+
+async function filterSingle(index, file, name, opts, onBytes, tmpRunId, keepIntermediates) {
+  const inGz = await isGzip(file);
+  const prelimName = keepIntermediates ? ensureGz(name) : stripGz(name);
+  const sink = await createStreamingFileSink(
+    tmpRunId,
+    prelimName,
+    keepIntermediates ? 'application/gzip' : 'text/plain',
+  );
+  // Compress output when keeping downloadable .fastq.gz files, or when OPFS is
+  // unavailable and fallback chunks must stay compact in memory.
+  const compressOut = Boolean(keepIntermediates || !sink.backedByOpfs);
   const session = new FilterSession(index, true, opts.absThreshold, opts.relThreshold,
-    await isGzip(file), true, false, false);
-  const sink = await createStreamingFileSink(tmpRunId, name, 'application/gzip');
-  const reader = file.stream().getReader();
+    inGz, compressOut, false, false);
+  const reader = createChunkReader(file);
   try {
     for (;;) {
       const { done, value } = await reader.read();
@@ -61,7 +109,10 @@ async function filterSingle(index, file, name, opts, onBytes, tmpRunId) {
     }
     const tail = session.finish();
     if (tail.length) sink.write(tail);
-    const outFile = await sink.finish();
+    let outFile = await sink.finish();
+    if (compressOut && !/\.gz$/i.test(outFile.name)) {
+      outFile = new File([outFile], ensureGz(outFile.name), { type: 'application/gzip' });
+    }
     return { reads: [outFile], stats: session.stats() };
   } catch (err) {
     await sink.abort();
@@ -72,20 +123,26 @@ async function filterSingle(index, file, name, opts, onBytes, tmpRunId) {
   }
 }
 
-// R1 and R2 are read in turn, one chunk each, so neither mate's parser runs
-// far ahead of the other (records pair up in order).
-async function filterPaired(index, files, names, opts, onBytes, tmpRunId) {
+// R1 and R2 are read in turn, one 4 MiB chunk each, so neither mate's parser
+// runs far ahead of the other (records pair up in order).
+async function filterPaired(index, files, names, opts, onBytes, tmpRunId, keepIntermediates) {
   const [gz1, gz2] = await Promise.all(files.map(isGzip));
-  const session = new PairedFilterSession(index, true, opts.absThreshold, opts.relThreshold,
-    gz1, gz2, true, true, false, false);
+  const prelimNames = names.map(n => (keepIntermediates ? ensureGz(n) : stripGz(n)));
   const [sink1, sink2] = await Promise.all(
-    names.map(n => createStreamingFileSink(tmpRunId, n, 'application/gzip')),
+    prelimNames.map(n => createStreamingFileSink(
+      tmpRunId,
+      n,
+      keepIntermediates ? 'application/gzip' : 'text/plain',
+    )),
   );
+  const compressOut = Boolean(keepIntermediates || !sink1.backedByOpfs || !sink2.backedByOpfs);
+  const session = new PairedFilterSession(index, true, opts.absThreshold, opts.relThreshold,
+    gz1, gz2, compressOut, compressOut, false, false);
   const keep = (o) => {
     if (o.r1.length) sink1.write(o.r1);
     if (o.r2.length) sink2.write(o.r2);
   };
-  const readers = files.map(f => f.stream().getReader());
+  const readers = files.map(createChunkReader);
   const finished = [false, false];
   try {
     while (!finished[0] || !finished[1]) {
@@ -101,7 +158,12 @@ async function filterPaired(index, files, names, opts, onBytes, tmpRunId) {
         }
       }
     }
-    const reads = await Promise.all([sink1.finish(), sink2.finish()]);
+    let reads = await Promise.all([sink1.finish(), sink2.finish()]);
+    if (compressOut) {
+      reads = reads.map(f => (/\.gz$/i.test(f.name)
+        ? f
+        : new File([f], ensureGz(f.name), { type: 'application/gzip' })));
+    }
     return {
       reads,
       stats: session.stats(),
@@ -126,10 +188,11 @@ self.onmessage = async (e) => {
     const opts = { absThreshold: job.absThreshold ?? 2, relThreshold: job.relThreshold ?? 0.01 };
     const total = job.files.reduce((n, f) => n + f.size, 0);
     const onBytes = progressReporter(total);
+    const keepIntermediates = Boolean(job.keepIntermediates);
     const t0 = performance.now();
     const result = job.files.length === 2
-      ? await filterPaired(index, job.files, job.names, opts, onBytes, job.tmpRunId)
-      : await filterSingle(index, job.files[0], job.names[0], opts, onBytes, job.tmpRunId);
+      ? await filterPaired(index, job.files, job.names, opts, onBytes, job.tmpRunId, keepIntermediates)
+      : await filterSingle(index, job.files[0], job.names[0], opts, onBytes, job.tmpRunId, keepIntermediates);
     post({ type: 'done', ...result, info, seconds: (performance.now() - t0) / 1000 });
   } catch (err) {
     post({ type: 'error', message: (err && err.message) || String(err) });

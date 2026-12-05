@@ -44,7 +44,7 @@ If you enter a species covered by PointFinder, openpathogen also checks your rea
 
 Clinical samples like swabs or tissue often contain human DNA. If you check **Remove human reads**, Deacon filters out reads that match the human genome before screening the databases. This runs on your own computer just like the rest of the pipeline. The human reference index (239 MB) downloads once and stays cached in your browser.
 
-The report shows how many reads were removed, and you can download the remaining reads as gzipped FASTQ files. Keep in mind that Deacon removes most human reads, not every single one, so check your local privacy rules before sharing filtered reads. More details are on the [About page](https://openpathogen.org/about.html#human-reads) and in `deacon/WASM_BUILD.md`.
+The report shows how many reads were removed. By default, trimmed and host-depleted intermediate FASTQ files pass uncompressed between steps and are discarded right after alignment so runs finish faster; if you want to download the filtered `.fastq.gz` files from fastp or Deacon, tick **Keep intermediate FASTQ files for download** in Settings before running. Keep in mind that Deacon removes most human reads, not every single one, so check your local privacy rules before sharing filtered reads. More details are on the [About page](https://openpathogen.org/about.html#human-reads) and in `deacon/WASM_BUILD.md`.
 
 ### hAMRonization export
 

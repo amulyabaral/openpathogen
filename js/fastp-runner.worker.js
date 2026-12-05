@@ -19,7 +19,7 @@
  *     filtering, no duplication bitmap) using up to 4 threads.
  */
 
-const FASTP_BUILD = 'wasm32c';
+const FASTP_BUILD = 'wasm32d';
 const FASTP_DIR_URL = new URL('../fastp/', self.location.href).href;
 
 // Emscripten 7+ spawns pthread pool workers at self.location.href with
@@ -231,6 +231,7 @@ self.onmessage = async (e) => {
 
     const paired = !!job.paired && job.files.length === 2;
     const nanopore = !!job.nanopore;
+    const keepIntermediates = !!job.keepIntermediates;
     const gzFlags = await Promise.all(job.files.map(WIO.isGzipBlob));
 
     // Mount input FASTQs zero-copy via WORKERFS (fastp only gzopens paths ending in .gz).
@@ -240,14 +241,29 @@ self.onmessage = async (e) => {
     }));
     stagedIn = await WIO.stageInputFiles(Module, inEntries, '/in');
 
-    const outBaseNames = paired
+    // When keepIntermediates is off (default) and OPFS is available, write
+    // plain .fastq so fastp skips zlib deflate (~70% of its CPU time) and
+    // downstream Deacon / KMA / ARGjacent skip zlib inflate as well. When
+    // keepIntermediates is on (or OPFS is unavailable and falling back to
+    // MEMFS), write .fastq.gz.
+    const gzNames = paired
       ? ['filtered_1.fastq.gz', 'filtered_2.fastq.gz']
       : ['filtered.fastq.gz'];
+    const plainNames = paired
+      ? ['filtered_1.fastq', 'filtered_2.fastq']
+      : ['filtered.fastq'];
 
-    // Stream filtered output FASTQs straight to OPFS on disk (unused in Nanopore stats-only mode).
     opfsOut = nanopore
       ? null
-      : await WIO.mountOpfsPreopened(Module, job.tmpRunId, outBaseNames, '/opfs');
+      : await WIO.mountOpfsPreopened(
+          Module,
+          job.tmpRunId,
+          keepIntermediates ? gzNames : [...plainNames, ...gzNames],
+          '/opfs',
+        );
+    const usePlain = Boolean(!nanopore && !keepIntermediates && opfsOut?.backedByOpfs);
+    const outBaseNames = usePlain ? plainNames : gzNames;
+    const outMime = usePlain ? 'text/plain' : 'application/gzip';
     const outPaths = nanopore ? [] : outBaseNames.map(n => opfsOut.pathOf(n));
 
     const args = buildArgs(stagedIn.paths, outPaths, job.options, { paired, nanopore, threads: job.threads });
@@ -262,7 +278,7 @@ self.onmessage = async (e) => {
     const reads = [];
     if (!nanopore && opfsOut) {
       for (const name of outBaseNames) {
-        const file = await opfsOut.takeFile(name, 'application/gzip');
+        const file = await opfsOut.takeFile(name, outMime);
         if (file) reads.push(file);
       }
     }

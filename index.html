@@ -296,6 +296,17 @@
         </div>
       </div>
 
+      <div class="row row-top" id="intermediates-row">
+        <span class="label">Intermediate files</span>
+        <div class="opt-group db-group">
+          <label class="check-row">
+            <input type="checkbox" id="opt-intermediates">
+            <span>Keep intermediate FASTQ files for download</span>
+          </label>
+          <p class="opt-note" id="intermediates-note">Off by default so runs finish faster: trimmed and host-depleted reads pass uncompressed between steps and are discarded after alignment. Tick this if you want downloadable <code>.fastq.gz</code> files from fastp or Deacon (slower, especially on large metagenomes).</p>
+        </div>
+      </div>
+
       <div class="row row-top db-row">
         <span class="label" id="db-label">Databases</span>
         <div class="opt-group db-group">
@@ -397,11 +408,11 @@
         <dt>Is my sequencing data uploaded anywhere?</dt>
         <dd>No. Your FASTQ files stay in your browser's memory during the run and are cleared when you close the tab. The site only downloads the app itself, the databases, and any public run you choose to fetch from ENA. You can read more in the <a class="no-arrow" href="about.html#privacy">privacy section</a>.</dd>
         <dt>Which inputs are supported?</dt>
-        <dd>You can use plain or gzipped FASTQ files from Illumina (paired-end or single-end) or Oxford Nanopore, up to 1 GB per file. You can also fetch any public run using its SRA or ENA accession number.</dd>
+        <dd>You can use plain or gzipped FASTQ files from Illumina (paired-end or single-end) or Oxford Nanopore, including multi-GB isolates and large metagenomes. You can also fetch any public run using its SRA or ENA accession number (up to 1 GB per file).</dd>
         <dt>What do the results contain?</dt>
         <dd>You get a summary report showing resistance genes grouped by drug class, the antibiotics they affect, chromosomal resistance mutations (when your species is covered by PointFinder), drug classes with no acquired resistance genes found, and virulence factors. You can print this report or save it as a PDF. Of course, you can also explore the full results in your browser: per-database gene tables, a gene viewer with coverage plots, consensus sequences, alignments, and variants, the fastp and Deacon reports, and a ZIP file with all raw outputs. You can also download the results in the <a href="https://github.com/pha4ge/hAMRonization" target="_blank" rel="noopener">PHA4GE hAMRonization</a> format to combine with other AMR tools.</dd>
         <dt>Can openpathogen remove human reads?</dt>
-        <dd>Yes. If you check <b>Remove human reads</b>, <a href="https://github.com/bede/deacon" target="_blank" rel="noopener">Deacon</a> filters out reads that match the human genome directly on your computer before screening the databases. The 239 MB human index downloads once and stays cached in your browser. The report shows how many reads were removed, and you can download the remaining reads. Because Deacon removes most human reads but not every single one, check your local privacy rules before sharing filtered files.</dd>
+        <dd>Yes. If you check <b>Remove human reads</b>, <a href="https://github.com/bede/deacon" target="_blank" rel="noopener">Deacon</a> filters out reads that match the human genome directly on your computer before screening the databases. The 239 MB human index downloads once and stays cached in your browser. The report shows how many reads were removed, and if you tick <b>Keep intermediate FASTQ files for download</b> in Settings you can also download the filtered reads as <code>.fastq.gz</code>. Because Deacon removes most human reads but not every single one, check your local privacy rules before sharing filtered files.</dd>
         <dt>How do I cite openpathogen?</dt>
         <dd>A short paper is in preparation. In the meantime, please cite <a href="https://doi.org/10.1186/s12859-018-2336-6" target="_blank" rel="noopener">KMA</a>, <a href="https://doi.org/10.1093/bioinformatics/bty560" target="_blank" rel="noopener">fastp</a>, <a href="https://doi.org/10.1093/nar/gkag780" target="_blank" rel="noopener">CABBAGE</a>, <a href="https://doi.org/10.1101/2025.06.09.658732" target="_blank" rel="noopener">Deacon</a> (if you removed human reads), <a href="https://doi.org/10.1093/jac/dkx217" target="_blank" rel="noopener">PointFinder</a> (if you checked point mutations), and the databases you used.</dd>
       </dl>
@@ -440,7 +451,7 @@
 </div>
 
 <script src="js/vendor/fflate.min.js"></script>
-  <script type="module" src="js/app.js?v=71"></script>
+  <script type="module" src="js/app.js?v=72"></script>
 
 </body>
 </html>
