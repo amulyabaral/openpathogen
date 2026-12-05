@@ -15,7 +15,7 @@ import { alnBlocksOf, parseAlnBlock } from './aln-check.js';
 import { parseCardTemplate, parseVfdbTemplate, geneName } from './genes.js';
 
 export const ARGJACENT_VERSION = '0.6.0';
-const WORKER_BUILD = 'v060b';
+const WORKER_BUILD = 'v060c';
 
 export const STOP_LABELS = {
   end_of_candidate: 'certified to end of assembled flank',
@@ -161,11 +161,15 @@ export function runArgjacent(files, genesFasta, {
       if (m.type === 'progress') {
         onProgress?.(m.text);
       } else if (m.type === 'log') {
-        // Keep stderr concise: surface warnings and summary milestones
+        // Keep stderr concise: surface warnings, multi-part milestones, and fatal errors
         const txt = String(m.text || '').trim();
         if (!txt) return;
-        if (txt.startsWith('aw: warning:') || txt.startsWith('aw: part ') || txt.startsWith('aw: the map ')) {
+        if (txt.startsWith('aw: warning:')) {
+          log?.(txt, 'warn');
+        } else if (txt.startsWith('aw: part ') || txt.startsWith('aw: the map ')) {
           log?.(txt, 'info');
+        } else if (/^(?:aw|awx|awv):\s+(?!redo \d|\d+ reads|\d+ gene ends|job \d)/.test(txt)) {
+          log?.(txt, 'warn');
         }
       } else if (m.type === 'done') {
         finish();

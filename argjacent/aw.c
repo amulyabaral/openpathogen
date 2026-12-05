@@ -498,9 +498,12 @@ typedef void (*WorkFn)(Batch *, Scr *, Anc *, Anc *);
 static Batch *ring; static uint64_t NB;
 static uint64_t q_fill, q_take, q_apply; static int q_stop;      /* batches filled, taken by a worker, applied */
 static pthread_mutex_t qm = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t qc_work = PTHREAD_COND_INITIALIZER, qc_done = PTHREAD_COND_INITIALIZER, qc_room = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t qc_work = PTHREAD_COND_INITIALIZER, qc_done = PTHREAD_COND_INITIALIZER;
 static WorkFn batch_work;
+#ifndef __EMSCRIPTEN__
+static pthread_cond_t qc_room = PTHREAD_COND_INITIALIZER;
 static LR *fill_r1, *fill_r2; static int *fill_warned;
+#endif
 
 static void batch_add(Batch *b, int i, char *ln[4], int len[4]) {
     size_t need = b->tlen; for (int k = 0; k < 4; k++) need += (size_t)len[k];

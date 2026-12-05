@@ -601,9 +601,14 @@ static void *worker(void *arg) {
         pthread_mutex_lock(&jm); int j = next_job < njobs ? next_job++ : -1; pthread_mutex_unlock(&jm);
         if (j < 0) break;
         int rc = one_gene(&jobs[j], j);
-        pthread_mutex_lock(&jm);
-        if (rc) failed = 1; else { printf("%d\n", j); fflush(stdout); }
-        pthread_mutex_unlock(&jm);
+        if (rc) {
+            pthread_mutex_lock(&jm);
+            failed = 1;
+            pthread_mutex_unlock(&jm);
+        } else {
+            printf("%d\n", j);
+            fflush(stdout);
+        }
     }
     return NULL;
 }
@@ -699,11 +704,20 @@ int main(int argc, char **argv) {
     if (nt <= 1) {
         worker(NULL);
     } else {
+#ifdef __EMSCRIPTEN__
+        /* Keep the main runtime thread inside pthread_join so it services
+           proxied MEMFS reads/writes and stdio for all worker pthreads immediately. */
+        pthread_t *th = malloc(sizeof(pthread_t) * (size_t)nt);
+        for (int i = 0; i < nt; i++) if (pthread_create(&th[i], NULL, worker, NULL)) { perror("awv: cannot start a thread"); awv_cleanup_all(); free(th); return 1; }
+        for (int i = 0; i < nt; i++) pthread_join(th[i], NULL);
+        free(th);
+#else
         pthread_t *th = malloc(sizeof(pthread_t) * (size_t)(nt - 1));
         for (int i = 0; i < nt - 1; i++) if (pthread_create(&th[i], NULL, worker, NULL)) { perror("awv: cannot start a thread"); awv_cleanup_all(); free(th); return 1; }
         worker(NULL);
         for (int i = 0; i < nt - 1; i++) pthread_join(th[i], NULL);
         free(th);
+#endif
     }
     int rc_final = failed ? 1 : 0;
     awv_cleanup_all();

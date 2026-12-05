@@ -29,7 +29,7 @@
   <meta name="twitter:image:alt" content="openpathogen: browser-based AMR and virulence gene detection. Your sequencing reads stay on your computer.">
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="favicon.png">
-  <link rel="stylesheet" href="css/style.css?v=77">
+  <link rel="stylesheet" href="css/style.css?v=78">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -54,6 +54,7 @@
       "Virulence gene detection with VFDB",
       "Resistance report by drug class, printable as PDF",
       "CABBAGE tested-resistance rates for detected genes and mutations",
+      "Certified flanking genomic context and GFA neighborhood graphs with ARGjacent",
       "Per-gene coverage, consensus, alignment, and variant viewer",
       "Public runs fetched by ENA/SRA accession",
       "Results in the PHA4GE hAMRonization format",
@@ -62,7 +63,7 @@
     "image": "https://openpathogen.org/og.png",
     "screenshot": "https://openpathogen.org/og.png",
     "datePublished": "2026-08-25",
-    "dateModified": "2026-11-22",
+    "dateModified": "2026-12-05",
     "inLanguage": "en",
     "license": "https://github.com/amulyabaral/openpathogen/blob/main/LICENSE",
     "softwareHelp": { "@type": "CreativeWork", "url": "https://openpathogen.org/about.html" },
@@ -392,7 +393,7 @@
       <div class="info-grid">
         <div>
           <h3>Runs in your browser</h3>
-          <p>openpathogen uses fastp, KMA, and Deacon compiled to WebAssembly, along with ready-to-use database files. Because of this, your sequencing data is processed entirely on your own computer (which means there are no big, bulky servers anywhere!). No need to worry about accounts, queueing, or data compliance. Once you load the site and download the databases, you can even disconnect from the internet and it will still work, even on a smartphone ;).</p>
+          <p>openpathogen uses fastp, Deacon, KMA, and ARGjacent compiled to WebAssembly, along with ready-to-use database files. Because of this, your sequencing data is processed entirely on your own computer (which means there are no big, bulky servers anywhere!). No need to worry about accounts, queueing, or data compliance. Once you load the site and download the databases, you can even disconnect from the internet and it will still work, even on a smartphone ;).</p>
         </div>
         <div>
           <h3>Databases</h3>
@@ -406,11 +407,11 @@
       <h2 id="faq-title">Frequently asked questions</h2>
       <dl class="faq" aria-labelledby="faq-title">
         <dt>Is my sequencing data uploaded anywhere?</dt>
-        <dd>No. Your FASTQ files stay in your browser's memory during the run and are cleared when you close the tab. The site only downloads the app itself, the databases, and any public run you choose to fetch from ENA. You can read more in the <a class="no-arrow" href="about.html#privacy">privacy section</a>.</dd>
+        <dd>No. Your FASTQ files stay on your own computer during the run, and any temporary working files in the browser's private storage are cleared right after alignment or when you close the tab. The site only downloads the app itself, the databases, and any public run you choose to fetch from ENA. You can read more in the <a class="no-arrow" href="about.html#privacy">privacy section</a>.</dd>
         <dt>Which inputs are supported?</dt>
         <dd>You can use plain or gzipped FASTQ files from Illumina (paired-end or single-end) or Oxford Nanopore, including multi-GB isolates and large metagenomes. You can also fetch any public run using its SRA or ENA accession number (up to 1 GB per file).</dd>
         <dt>What do the results contain?</dt>
-        <dd>You get a summary report showing resistance genes grouped by drug class, the antibiotics they affect, chromosomal resistance mutations (when your species is covered by PointFinder), drug classes with no acquired resistance genes found, and virulence factors. You can print this report or save it as a PDF. Of course, you can also explore the full results in your browser: per-database gene tables, a gene viewer with coverage plots, consensus sequences, alignments, and variants, the fastp and Deacon reports, and a ZIP file with all raw outputs. You can also download the results in the <a href="https://github.com/pha4ge/hAMRonization" target="_blank" rel="noopener">PHA4GE hAMRonization</a> format to combine with other AMR tools.</dd>
+        <dd>You get a summary report showing resistance genes grouped by drug class, the antibiotics they affect, chromosomal resistance mutations (when your species is covered by PointFinder), drug classes with no acquired resistance genes found, and virulence factors. You can print this report or save it as a PDF. Of course, you can also explore the full results in your browser: per-database gene tables, a gene viewer with coverage plots, consensus sequences, alignments, variants, and certified flanking GFA neighborhood graphs (for paired-end runs), the fastp and Deacon reports, and a ZIP file with all raw outputs. You can also download the results in the <a href="https://github.com/pha4ge/hAMRonization" target="_blank" rel="noopener">PHA4GE hAMRonization</a> format to combine with other AMR tools.</dd>
         <dt>Can openpathogen remove human reads?</dt>
         <dd>Yes. If you check <b>Remove human reads</b>, <a href="https://github.com/bede/deacon" target="_blank" rel="noopener">Deacon</a> filters out reads that match the human genome directly on your computer before screening the databases. The 239 MB human index downloads once and stays cached in your browser. The report shows how many reads were removed, and if you tick <b>Keep intermediate FASTQ files for download</b> in Settings you can also download the filtered reads as <code>.fastq.gz</code>. Because Deacon removes most human reads but not every single one, check your local privacy rules before sharing filtered files.</dd>
         <dt>How do I cite openpathogen?</dt>
@@ -431,7 +432,7 @@
         <div class="results-actions">
           <button class="btn btn-primary" id="btn-print" type="button">Print / save PDF</button>
           <button class="btn" id="btn-hamr" type="button" title="Every gene hit in the PHA4GE hAMRonization format (TSV), which combines with other AMR tools' results, for example with hamronize summarize."><span class="seg-long">hAMRonization (TSV)</span><span class="seg-short">hAMRonization</span></button>
-          <button class="btn" id="btn-zip" type="button" title="The KMA output files per database, the hAMRonization report (TSV and JSON), the fastp and Deacon reports, the CABBAGE rates as CSV and the run log.">Raw output (ZIP)</button>
+          <button class="btn" id="btn-zip" type="button" title="The KMA output files per database, the hAMRonization report (TSV and JSON), the fastp, Deacon, and ARGjacent outputs, the CABBAGE rates as CSV, and the run log.">Raw output (ZIP)</button>
         </div>
       </div>
       <section id="results" class="results-block" aria-label="Results"></section>
@@ -451,7 +452,7 @@
 </div>
 
 <script src="js/vendor/fflate.min.js"></script>
-  <script type="module" src="js/app.js?v=72"></script>
+  <script type="module" src="js/app.js?v=73"></script>
 
 </body>
 </html>

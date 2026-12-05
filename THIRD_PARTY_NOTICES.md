@@ -32,6 +32,11 @@ in published work.
   Also: Groot Koerkamp R., Martayan I. (2025). SimdMinimizers: computing
   random minimizers, fast. *bioRxiv* 2025.01.27.634998.
 
+### ARGjacent 0.6.0 — MIT license
+- Source: https://github.com/amulyabaral/argjacent (see argjacent/WASM_BUILD.md)
+- Certified flanking genomic context reconstruction, two-sided pairing, and
+  compacted GFA v1.0 neighborhood graphs directly from paired-end short reads.
+
 ## Databases
 
 ### Deacon panhuman-1 human index (k=31, w=61) — CC0 1.0

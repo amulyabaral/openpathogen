@@ -70,7 +70,7 @@ export async function removeHumanReads(files, { names, tmpRunId = null, keepInte
   return new Promise((resolve, reject) => {
     let worker;
     try {
-      worker = new Worker(new URL('./deacon-runner.worker.js?v=0.18.2', import.meta.url), { type: 'module' });
+      worker = new Worker(new URL('./deacon-runner.worker.js?v=0.18.3', import.meta.url), { type: 'module' });
     } catch (e) {
       reject(new Error('Could not start the Deacon worker: ' + (e.message || e)));
       return;

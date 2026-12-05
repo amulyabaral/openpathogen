@@ -19,7 +19,7 @@
  *     filtering, no duplication bitmap) using up to 4 threads.
  */
 
-const FASTP_BUILD = 'wasm32d';
+const FASTP_BUILD = 'wasm32e';
 const FASTP_DIR_URL = new URL('../fastp/', self.location.href).href;
 
 // Emscripten 7+ spawns pthread pool workers at self.location.href with
@@ -258,7 +258,7 @@ self.onmessage = async (e) => {
       : await WIO.mountOpfsPreopened(
           Module,
           job.tmpRunId,
-          keepIntermediates ? gzNames : [...plainNames, ...gzNames],
+          keepIntermediates ? gzNames : plainNames,
           '/opfs',
         );
     const usePlain = Boolean(!nanopore && !keepIntermediates && opfsOut?.backedByOpfs);

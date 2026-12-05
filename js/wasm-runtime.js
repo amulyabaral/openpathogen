@@ -297,7 +297,7 @@ function runInWorker(job, transfer) {
   return new Promise((resolve, reject) => {
     let worker;
     try {
-      worker = new Worker(new URL(`./kma-runner.worker.js?v=wasm32b&engine=${job.engine || ENGINE}`, import.meta.url));
+      worker = new Worker(new URL(`./kma-runner.worker.js?v=wasm32c&engine=${job.engine || ENGINE}`, import.meta.url));
     } catch (e) {
       reject(new Error('Failed to start KMA worker: ' + (e.message || e)));
       return;

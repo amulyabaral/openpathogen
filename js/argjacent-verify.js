@@ -1967,45 +1967,115 @@
     return trunks;
   }
 
-  // Stream read pairs directly from Uint8Array of aw.reads.tsv without splitting into full string array
-  function* iterReadsTsvBytes(u8) {
-    if (!u8 || !u8.length) return;
+  // Stream read pairs directly from either a Uint8Array or a chunked stream
+  // reader { read(buf) => bytesRead, close?() } without materializing aw.reads.tsv in RAM.
+  function* iterReadsTsvBytes(source) {
+    if (!source) return;
     const dec = new TextDecoder('latin1');
-    const n = u8.length;
-    let pos = 0;
-    const nextSeq = () => {
-      while (pos < n) {
-        let nl = pos;
-        while (nl < n && u8[nl] !== 10) nl++;
-        const start = pos;
-        const end = (nl > start && u8[nl - 1] === 13) ? nl - 1 : nl;
-        pos = nl + 1;
-        if (end <= start || u8[start] === 35) continue; // empty or '#'
-        // Find 2nd and 3rd tab (pair \t mate \t seq \t ...)
-        let t1 = -1, t2 = -1, t3 = end;
-        for (let k = start; k < end; k++) {
-          if (u8[k] === 9) {
-            if (t1 < 0) t1 = k;
-            else if (t2 < 0) t2 = k;
-            else { t3 = k; break; }
+    const parseSeqFromLine = (u8, start, end) => {
+      const cleanEnd = (end > start && u8[end - 1] === 13) ? end - 1 : end;
+      if (cleanEnd <= start || u8[start] === 35) return null; // empty or '#'
+      // Find 2nd and 3rd tab (pair \t mate \t seq \t ...)
+      let t1 = -1, t2 = -1, t3 = cleanEnd;
+      for (let k = start; k < cleanEnd; k++) {
+        if (u8[k] === 9) {
+          if (t1 < 0) t1 = k;
+          else if (t2 < 0) t2 = k;
+          else { t3 = k; break; }
+        }
+      }
+      if (t2 >= 0 && t3 > t2 + 1) return dec.decode(u8.subarray(t2 + 1, t3));
+      return '';
+    };
+
+    if (source instanceof Uint8Array) {
+      if (!source.length) return;
+      const n = source.length;
+      let pos = 0;
+      const nextSeq = () => {
+        while (pos < n) {
+          let nl = pos;
+          while (nl < n && source[nl] !== 10) nl++;
+          const start = pos;
+          pos = nl + 1;
+          const seq = parseSeqFromLine(source, start, nl);
+          if (seq !== null) return seq;
+        }
+        return null;
+      };
+      for (;;) {
+        const s1 = nextSeq();
+        if (s1 === null) break;
+        const s2 = nextSeq();
+        if (s2 === null) break;
+        if (s1 && s2) yield [s1, s2];
+      }
+      return;
+    }
+
+    if (typeof source.read !== 'function') return;
+    try {
+      const buf = new Uint8Array(4 * 1024 * 1024);
+      let carry = new Uint8Array(0);
+      let pendingS1 = null;
+      const emitSeq = function* (seq) {
+        if (seq === null) return;
+        if (pendingS1 === null) {
+          pendingS1 = seq;
+        } else {
+          const s1 = pendingS1;
+          pendingS1 = null;
+          if (s1 && seq) yield [s1, seq];
+        }
+      };
+
+      for (;;) {
+        const n = source.read(buf);
+        if (n <= 0) break;
+        let scanStart = 0;
+        if (carry.length > 0) {
+          let firstNl = -1;
+          for (let i = 0; i < n; i++) {
+            if (buf[i] === 10) { firstNl = i; break; }
+          }
+          if (firstNl < 0) {
+            const nextCarry = new Uint8Array(carry.length + n);
+            nextCarry.set(carry, 0);
+            nextCarry.set(buf.subarray(0, n), carry.length);
+            carry = nextCarry;
+            continue;
+          }
+          const fullLine = new Uint8Array(carry.length + firstNl);
+          fullLine.set(carry, 0);
+          fullLine.set(buf.subarray(0, firstNl), carry.length);
+          carry = new Uint8Array(0);
+          yield* emitSeq(parseSeqFromLine(fullLine, 0, fullLine.length));
+          scanStart = firstNl + 1;
+        }
+        let lineStart = scanStart;
+        for (let i = scanStart; i < n; i++) {
+          if (buf[i] === 10) {
+            yield* emitSeq(parseSeqFromLine(buf, lineStart, i));
+            lineStart = i + 1;
           }
         }
-        if (t2 >= 0 && t3 > t2 + 1) return dec.decode(u8.subarray(t2 + 1, t3));
-        return '';
+        if (lineStart < n) {
+          carry = buf.slice(lineStart, n);
+        }
       }
-      return null;
-    };
-    for (;;) {
-      const s1 = nextSeq();
-      if (s1 === null) break;
-      const s2 = nextSeq();
-      if (s2 === null) break;
-      if (s1 && s2) yield [s1, s2];
+      if (carry.length > 0) {
+        yield* emitSeq(parseSeqFromLine(carry, 0, carry.length));
+      }
+    } finally {
+      try { source.close?.(); } catch (_) {}
     }
   }
 
   function indexSampleReads(genesDict, docGenes, readsTsvBytes, W = 500) {
-    if (!readsTsvBytes || !readsTsvBytes.length) return new Map();
+    if (!readsTsvBytes || (readsTsvBytes instanceof Uint8Array && !readsTsvBytes.length)) {
+      try { readsTsvBytes?.close?.(); } catch (_) {}
+      return new Map();
+    }
     const K = 21, GK = 21;
     const gInfo = new Map();
     const globalSeeds = new Map();
@@ -2075,7 +2145,10 @@
       }
     }
 
-    if (gInfo.size === 0) return new Map();
+    if (gInfo.size === 0) {
+      try { readsTsvBytes?.close?.(); } catch (_) {}
+      return new Map();
+    }
 
     const scanReadForGene = (seq, info) => {
       const { uniqL, uniqR, gPos, seq: gseq, lTrunks, rTrunks } = info;

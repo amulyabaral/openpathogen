@@ -128,6 +128,7 @@
             fileHandle: fh,
             syncHandle: sh,
             size: 0,
+            opened: false,
             closed: false,
             kept: false,
           });
@@ -152,13 +153,20 @@
           let data;
           try { data = FS.readFile(p); } catch (_) { return null; }
           try { FS.unlink(p); } catch (_) {}
-          if (!data || !data.byteLength) return null;
+          if (!data) return null;
           return new File([data], name, { type: mimeType });
         },
         async cleanup() {
           for (const name of fileNames) {
             try { FS.unlink(`${mountDir}/${name}`); } catch (_) {}
           }
+          try {
+            for (const name of FS.readdir(mountDir)) {
+              if (name !== '.' && name !== '..') {
+                try { FS.unlink(`${mountDir}/${name}`); } catch (_) {}
+              }
+            }
+          } catch (_) {}
         },
       };
     }
@@ -203,6 +211,7 @@
         if (entry && !entry.closed) {
           entry.syncHandle.truncate(0);
           entry.size = 0;
+          entry.opened = true;
           node.opfsEntry = entry;
         } else {
           node.memBuf = new Uint8Array(0);
@@ -246,6 +255,7 @@
           if (node.opfsEntry && !node.opfsEntry.closed) {
             try { node.opfsEntry.syncHandle.truncate(0); } catch (_) {}
             node.opfsEntry.size = 0;
+            node.opfsEntry.opened = false;
           } else {
             node.memBuf = null;
             node.usedBytes = 0;
@@ -387,7 +397,7 @@
           entry.syncHandle.close();
           entry.closed = true;
         }
-        if (entry.size <= 0) {
+        if (!entry.opened) {
           try { await runDir?.removeEntry(name); } catch (_) {}
           return null;
         }

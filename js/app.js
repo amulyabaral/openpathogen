@@ -415,7 +415,10 @@ function setupUploadSlots() {
     btn.addEventListener('click', () => {
       if (state.running || state.loadingReads) return;
       state.files[btn.dataset.clear] = null;
-      if (!state.files.r1 && !state.files.r2) forgetRunRecord();
+      if (!state.files.r1 && !state.files.r2) {
+        releaseActiveTmpRun();
+        forgetRunRecord();
+      }
       showUploadNote('');
       setReadType(state.readType, READ_TYPE_HINT);
     });

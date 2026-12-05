@@ -12,7 +12,7 @@
  * Loaded as a CLASSIC worker so it can importScripts() the Emscripten glue.
  */
 
-const KMA_BUILD = 'wasm32b';
+const KMA_BUILD = 'wasm32c';
 const KMA_DIR_URL = new URL('../kma/', self.location.href).href;
 
 // Emscripten 7+ spawns pthread pool workers at self.location.href with

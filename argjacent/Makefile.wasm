@@ -23,7 +23,7 @@ LDFLAGS = $(COMMON) \
 	-sDEFAULT_PTHREAD_STACK_SIZE=2097152 \
 	-sFORCE_FILESYSTEM=1 \
 	-sEXIT_RUNTIME=0 \
-	-sPTHREAD_POOL_SIZE='Math.min(Math.max((typeof navigator!=="undefined"&&navigator.hardwareConcurrency)||4,2),16)' \
+	-sPTHREAD_POOL_SIZE='Module.argjacentPoolSize||Math.min(Math.max((typeof navigator!=="undefined"&&navigator.hardwareConcurrency)||4,4),16)' \
 	-lm -lworkerfs.js
 
 WASM_OUTPUT = argjacent.js argjacent.wasm

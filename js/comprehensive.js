@@ -26,7 +26,7 @@ export const COMPREHENSIVE_DBS = [
 
 export function runFastp(files, { paired, nanopore, options, tmpRunId = null, keepIntermediates = false } = {}) {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL(`./fastp-runner.worker.js?v=wasm32d&engine=${ENGINE}`, import.meta.url));
+    const worker = new Worker(new URL(`./fastp-runner.worker.js?v=wasm32e&engine=${ENGINE}`, import.meta.url));
     worker.onmessage = (e) => {
       const m = e.data;
       if (m.type === 'log') {

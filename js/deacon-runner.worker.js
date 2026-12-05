@@ -24,7 +24,7 @@
  */
 
 import init, { WasmIndex, FilterSession, PairedFilterSession } from '../deacon/deacon_wasm.js?v=0.18.0';
-import { createStreamingFileSink } from './opfs-tmp.js?v=0.18.2';
+import { createStreamingFileSink } from './opfs-tmp.js?v=0.18.3';
 
 const WASM_URL = new URL('../deacon/deacon_wasm_bg.wasm?v=0.18.0', import.meta.url);
 const READ_CHUNK_BYTES = 4 * 1024 * 1024;
@@ -180,9 +180,10 @@ async function filterPaired(index, files, names, opts, onBytes, tmpRunId, keepIn
 self.onmessage = async (e) => {
   const job = e.data;
   if (!job || job.type !== 'run') return;
+  let index = null;
   try {
     await init({ module_or_path: WASM_URL });
-    const index = new WasmIndex(job.index, undefined);
+    index = new WasmIndex(job.index, undefined);
     job.index = null; // the module holds its own copy now
     const info = index.info();
     const opts = { absThreshold: job.absThreshold ?? 2, relThreshold: job.relThreshold ?? 0.01 };
@@ -196,5 +197,7 @@ self.onmessage = async (e) => {
     post({ type: 'done', ...result, info, seconds: (performance.now() - t0) / 1000 });
   } catch (err) {
     post({ type: 'error', message: (err && err.message) || String(err) });
+  } finally {
+    try { index?.free(); } catch (_) {}
   }
 };

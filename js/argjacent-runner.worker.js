@@ -11,7 +11,7 @@
  * (`argjacent.js` for wasm64 or `argjacent32.js` for wasm32) and `argjacent-verify.js`.
  */
 
-const ARGJACENT_BUILD = 'v060b';
+const ARGJACENT_BUILD = 'v060c';
 const ARGJ_DIR_URL = new URL('../argjacent/', self.location.href).href;
 
 // Emscripten 7+ spawns pthread pool workers at self.location.href with
@@ -37,6 +37,13 @@ const WIO = self.WorkerIO;
 
 let modulePromise = null;
 let wasm32LimitMb = 0;
+let lastDiagErr = '';
+
+function isDiagnosticErr(line) {
+  const s = String(line || '').trim();
+  if (!s) return false;
+  return /^(?:aw|awx|awv):\s+(?!warning:|part \d|the map of this sample (?:does not fit|has more)|redo \d|\d+ reads|\d+ gene ends|job \d)/.test(s);
+}
 
 function createWasm32Memory() {
   const initial = 67108864 / 65536;
@@ -60,14 +67,17 @@ function loadModule(engine, threads) {
     const Module = {
       noExitRuntime: true,
       mainScriptUrlOrBlob: jsUrl,
+      argjacentPoolSize: Math.min(Math.max((threads || 4) + 2, 4), 16),
       locateFile(path) { return ARGJ_DIR_URL + path + '?v=' + ARGJACENT_BUILD; },
       print(text) { post({ type: 'log', level: 'stdout', text }); },
-      printErr(text) { post({ type: 'log', level: 'stderr', text }); },
+      printErr(text) {
+        if (isDiagnosticErr(text)) lastDiagErr = String(text).trim();
+        post({ type: 'log', level: 'stderr', text });
+      },
       onRuntimeInitialized() { resolve(Module); },
       onAbort(reason) { reject(new Error('ARGjacent WASM aborted: ' + reason)); },
     };
     if (engine === 'wasm32') {
-      Module.argjacentPoolSize = Math.min(Math.max((threads || 4) + 2, 4), 12);
       const [memory, mb] = createWasm32Memory();
       wasm32LimitMb = mb || 1024;
       if (memory) {
@@ -211,8 +221,9 @@ self.onmessage = async (e) => {
     if (job.forceParts) awArgs.push('-P', String(job.forceParts));
     awArgs.push('-g', '/work/genes.fa', '-o', awPrefix, r1Path, r2Path);
 
+    lastDiagErr = '';
     let rc = callC(Module, 'argjacent_aw_run', ['string'], [awArgs.join(' ')]);
-    if (rc !== 0) throw new Error(`ARGjacent anchor walk (aw) exited with status ${rc}`);
+    if (rc !== 0) throw new Error(`ARGjacent anchor walk (aw) exited with status ${rc}${lastDiagErr ? ` (${lastDiagErr})` : ''}`);
 
     const awStats = AV.parseAwStats(FS.readFile(awPrefix + '.stats.txt', { encoding: 'utf8' }));
     const genesTsvLines = FS.readFile(awPrefix + '.genes.tsv', { encoding: 'utf8' }).trim().split('\n');
@@ -241,8 +252,9 @@ self.onmessage = async (e) => {
       if (needMb > 0.85 * budgetMb) awxArgs.push('-S', '16');
       awxArgs.push('/work/seeds.fa', '/work/x', awReadsPath);
 
+      lastDiagErr = '';
       rc = callC(Module, 'argjacent_awx_run', ['string'], [awxArgs.join(' ')]);
-      if (rc !== 0) throw new Error(`ARGjacent proposer (awx) exited with status ${rc}`);
+      if (rc !== 0) throw new Error(`ARGjacent proposer (awx) exited with status ${rc}${lastDiagErr ? ` (${lastDiagErr})` : ''}`);
 
       const r0Tsv = FS.readFile('/work/x.r0.tsv', { encoding: 'utf8' });
       const r0Fa = FS.readFile('/work/x.r0.fa', { encoding: 'utf8' });
@@ -296,8 +308,9 @@ self.onmessage = async (e) => {
         '/work/v/jobs.tsv',
         awReadsPath,
       ];
+      lastDiagErr = '';
       rc = callC(Module, 'argjacent_awv_run', ['string'], [awvArgs.join(' ')]);
-      if (rc !== 0) throw new Error(`ARGjacent record program (awv) exited with status ${rc}`);
+      if (rc !== 0) throw new Error(`ARGjacent record program (awv) exited with status ${rc}${lastDiagErr ? ` (${lastDiagErr})` : ''}`);
 
       const rlForRules = readLen || 150;
       for (const gi of uniqGenes) {
@@ -365,29 +378,49 @@ self.onmessage = async (e) => {
 
     // ── [4/4] Pair two-sided contexts & build GFA v1.0 graph ──
     post({ type: 'progress', text: 'Pairing two-sided flanks and building GFA neighborhood graph…' });
-    let readsTsvBytes = null;
-    try { readsTsvBytes = FS.readFile(awReadsPath); } catch (_) { /* empty */ }
+    let readsStream = null;
+    try {
+      const stream = FS.open(awReadsPath, 'r');
+      let closed = false;
+      readsStream = {
+        read(buf) {
+          if (closed) return 0;
+          return FS.read(stream, buf, 0, buf.length);
+        },
+        close() {
+          if (!closed) {
+            closed = true;
+            try { FS.close(stream); } catch (_) {}
+          }
+        },
+      };
+    } catch (_) { /* empty */ }
 
-    const assembled = AV.assembleOutputs({
-      genes,
-      presentIndices,
-      candsByGene,
-      verByGene,
-      failedGenes,
-      otherGenesMap,
-      awStats,
-      readsTsvBytes,
-      params: {
-        flank,
-        k,
-        w,
-        min_share: minShare,
-        max_paths: maxPaths,
-        pair_bp: pairBp,
-        no_pair: Boolean(job.noPair),
-        no_gfa: Boolean(job.noGfa),
-      },
-    });
+    let assembled;
+    try {
+      assembled = AV.assembleOutputs({
+        genes,
+        presentIndices,
+        candsByGene,
+        verByGene,
+        failedGenes,
+        otherGenesMap,
+        awStats,
+        readsTsvBytes: readsStream,
+        params: {
+          flank,
+          k,
+          w,
+          min_share: minShare,
+          max_paths: maxPaths,
+          pair_bp: pairBp,
+          no_pair: Boolean(job.noPair),
+          no_gfa: Boolean(job.noGfa),
+        },
+      });
+    } finally {
+      try { readsStream?.close(); } catch (_) {}
+    }
 
     safeUnlink(FS, awReadsPath);
     try { stagedIn?.cleanup(); stagedIn = null; } catch (_) {}
