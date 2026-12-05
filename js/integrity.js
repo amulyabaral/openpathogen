@@ -84,6 +84,12 @@ const PINNED_SHA256 = {
   'databases/pointfinder/staphylococcus_aureus/staphylococcus_aureus.length.b': '6afc86b19687ac4491744ac7cb061568b9f7a61f88a1cb2f9195d5a11fdd0e09',
   'databases/pointfinder/staphylococcus_aureus/staphylococcus_aureus.name': '35ee452b183ab5af14198af1d32e45be85a50a6af2f25eefce5e3d545d76e1d2',
   'databases/pointfinder/staphylococcus_aureus/staphylococcus_aureus.seq.b': 'dd60c0d4828ab1bedc11dacaf59707d6faec5b7830be5f5769773190d16efff5',
+  // Certified-flank 3-layer annotator databases (scripts/build-flank-db.py)
+  'databases/flank_annot/manifest.json': '7a3ba476f5e5b660d89c8ba49e6758ca4b865e3dc80bc2c3b0c779a49e975c76',
+  'databases/flank_annot/prodigal_meta.bin.gz': 'e0cbd03a7a9c4d02853e2ae31a16b8b064f4007723a1d2b57469ca1d5f2c8058',
+  'databases/flank_annot/nt_mge.fa.gz': 'ba4b056b43d0f294c574131879bf9a600d85c46cd617789a4754b44313720e7c',
+  'databases/flank_annot/prot_annot.pdb.gz': '8035638168115400f523953d8083bd718d07534e9d137cda60d15a60e35f9074',
+  'databases/flank_annot/catalog.json.gz': '238c48a6ce8de6e2347e58e6db49b0c84e548b2de3b2c7977bef239dc946306f',
 };
 
 export function isPinned(path) {

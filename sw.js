@@ -20,7 +20,7 @@
  * Content-Security-Policy.
  */
 
-const VERSION = '2026-12-05d';
+const VERSION = '2026-12-05e';
 const CACHE = 'openpathogen-' + VERSION;
 const REPORTS = 'openpathogen-reports';
 
@@ -42,15 +42,18 @@ function hasMemory64() {
 const MEM64 = hasMemory64();
 const PRECACHE = [
   './', 'index.html', 'about.html', 'css/style.css', 'favicon.png', 'openpathogen_logo.png',
-  'resfinder_db/phenotypes.txt', 'databases/cabbage/manifest.json',
+  'resfinder_db/phenotypes.txt', 'databases/cabbage/manifest.json', 'databases/flank_annot/manifest.json',
   'js/aln-check.js', 'js/antibiotic-classes.js', 'js/app.js', 'js/argjacent-runner.worker.js',
   'js/argjacent-verify.js', 'js/argjacent.js', 'js/assets.js', 'js/cabbage.js',
   'js/comprehensive.js', 'js/db.js', 'js/deacon-runner.worker.js', 'js/engine.js', 'js/evidence.js',
-  'js/fastp-runner.worker.js', 'js/fetch-run.js', 'js/gene-view.js', 'js/genes.js', 'js/hamronize.js',
+  'js/fastp-runner.worker.js', 'js/fetch-run.js', 'js/flank-annotator.js', 'js/flank-annotator.worker.js',
+  'js/flank-motifs.js', 'js/gene-view.js', 'js/genes.js', 'js/hamronize.js',
   'js/hits.js', 'js/host.js', 'js/integrity.js', 'js/kma-runner.worker.js', 'js/opfs-tmp.js',
   'js/pointfinder.js', 'js/report.js', 'js/resfinder-db.js', 'js/thresholds.js', 'js/wasm-runtime.js',
   'js/worker-io.js', 'js/vendor/fflate.min.js',
   'kma/kma32.js', 'kma/kma32.wasm',
+  'prodigal/prodigal.js', 'prodigal/prodigal.wasm',
+  'annotator/annotator.js', 'annotator/annotator.wasm',
   ...(MEM64
     ? ['kma/kma.js', 'kma/kma.wasm', 'fastp/fastp.js', 'fastp/fastp.wasm', 'argjacent/argjacent.js', 'argjacent/argjacent.wasm']
     : ['fastp/fastp32.js', 'fastp/fastp32.wasm', 'argjacent/argjacent32.js', 'argjacent/argjacent32.wasm']),
@@ -59,8 +62,9 @@ const PRECACHE = [
 
 // Same-origin paths kept for offline use (everything else same-origin is
 // passed through untouched).
-const CACHED = ['index.html', 'about.html', 'css/', 'js/', 'kma/', 'fastp/', 'deacon/', 'argjacent/', 'resfinder_db/',
-  'databases/cabbage/manifest.json', 'favicon.png', 'openpathogen_logo.png', 'og.png'];
+const CACHED = ['index.html', 'about.html', 'css/', 'js/', 'kma/', 'fastp/', 'deacon/', 'argjacent/',
+  'prodigal/', 'annotator/', 'resfinder_db/', 'databases/cabbage/manifest.json',
+  'databases/flank_annot/manifest.json', 'favicon.png', 'openpathogen_logo.png', 'og.png'];
 
 const REPORT_HEADERS = {
   'Content-Type': 'text/html; charset=utf-8',

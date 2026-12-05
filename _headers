@@ -17,5 +17,9 @@
   Cache-Control: no-cache
 /argjacent/*
   Cache-Control: no-cache
+/prodigal/*
+  Cache-Control: no-cache
+/annotator/*
+  Cache-Control: no-cache
 /sw.js
   Cache-Control: no-cache

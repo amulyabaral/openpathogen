@@ -40,6 +40,15 @@ HOST_FILES=(
 POINTFINDER_FILES=(databases/pointfinder/manifest.json)
 for f in databases/pointfinder/*/*; do POINTFINDER_FILES+=("$f"); done
 
+# Certified-flank 3-layer annotator databases (scripts/build-flank-db.py).
+FLANK_ANNOT_FILES=(
+  databases/flank_annot/manifest.json
+  databases/flank_annot/prodigal_meta.bin.gz
+  databases/flank_annot/nt_mge.fa.gz
+  databases/flank_annot/prot_annot.pdb.gz
+  databases/flank_annot/catalog.json.gz
+)
+
 row() { printf "  '%s': '%s',\n" "$1" "$(shasum -a 256 "$1" | cut -d' ' -f1)"; }
 
 table_file=$(mktemp)
@@ -52,6 +61,8 @@ table_file=$(mktemp)
   for f in "${HOST_FILES[@]}"; do row "$f"; done
   echo "  // PointFinder references and catalogues (scripts/build-pointfinder.py)"
   for f in "${POINTFINDER_FILES[@]}"; do row "$f"; done
+  echo "  // Certified-flank 3-layer annotator databases (scripts/build-flank-db.py)"
+  for f in "${FLANK_ANNOT_FILES[@]}"; do row "$f"; done
 } > "$table_file"
 
 # Replace the table between `const PINNED_SHA256 = {` and `};` (newline-free
@@ -64,5 +75,5 @@ awk -v tblfile="$table_file" '
 ' js/integrity.js > js/integrity.js.tmp && mv js/integrity.js.tmp js/integrity.js
 rm -f "$table_file"
 
-echo "Pinned $((${#INDEX_FILES[@]} + ${#CABBAGE_FILES[@]} + ${#HOST_FILES[@]} + ${#POINTFINDER_FILES[@]})) files in js/integrity.js."
+echo "Pinned $((${#INDEX_FILES[@]} + ${#CABBAGE_FILES[@]} + ${#HOST_FILES[@]} + ${#POINTFINDER_FILES[@]} + ${#FLANK_ANNOT_FILES[@]})) files in js/integrity.js."
 echo "Deploy js/integrity.js together with the new files."

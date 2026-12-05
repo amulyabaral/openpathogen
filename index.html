@@ -29,7 +29,7 @@
   <meta name="twitter:image:alt" content="openpathogen: browser-based AMR and virulence gene detection. Your sequencing reads stay on your computer.">
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="favicon.png">
-  <link rel="stylesheet" href="css/style.css?v=78">
+  <link rel="stylesheet" href="css/style.css?v=79">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -347,11 +347,12 @@
           <div class="db-list" role="group" aria-labelledby="context-label">
             <label class="db-check" id="context-check">
               <input type="checkbox" id="opt-context" checked>
-              <span class="db-text"><span class="db-name">ARGjacent 0.6.0</span><span class="db-desc">certified ±10 kb flanks, two-sided pairs &amp; GFA graph</span></span>
-              <span class="db-size" id="context-size">paired-end</span>
+              <span class="db-text"><span class="db-name">ARGjacent 0.6.0 + 3-layer annotator</span><span class="db-desc">certified ±10 kb flanks, ORFs, MGEs/plasmids &amp; GFA graph</span></span>
+              <span class="db-size" id="context-size">12.5 MB</span>
+              <span class="db-prog" aria-hidden="true"><i></i></span>
             </label>
           </div>
-          <p class="opt-note" id="context-note">Reconstructs flanking DNA around detected genes without assembly, streaming multi-GB metagenomes directly from disk.</p>
+          <p class="opt-note" id="context-note">Reconstructs certified flanking DNA around detected genes without assembly and annotates de novo ORFs, insertion sequences, transposons, integrons, plasmid replicons, and chromosomal core markers.</p>
         </div>
       </div>
 
@@ -452,7 +453,7 @@
 </div>
 
 <script src="js/vendor/fflate.min.js"></script>
-  <script type="module" src="js/app.js?v=73"></script>
+  <script type="module" src="js/app.js?v=74"></script>
 
 </body>
 </html>

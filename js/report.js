@@ -618,6 +618,14 @@ export function mountReport(el, ctx) {
     return `${head}; ${fmtN(ev.read)} could be read. Not read: ${parts.join('; ')}. A mutation there would not be seen. Mutations that are not in the table are not reported.`;
   }
 
+  function ctxBadgeHtml(ctxSummary) {
+    const cls = ctxSummary?.classification;
+    if (!cls?.badge) return '';
+    const toneCls = cls.tone && cls.tone !== 'muted' ? ` rep-tag-ctx-${esc(cls.tone)}` : ' rep-tag-muted';
+    const tip = cls.evidence?.length ? `${cls.call} (${cls.evidence.join(', ')})` : cls.call;
+    return `<span class="rep-tag${toneCls}" title="${esc(tip)}">${esc(cls.badge)}</span>`;
+  }
+
   function geneRow(grp, item, species, ev) {
     const e = item.e;
     const drugs = antibioticPhrase(grp.g.key, item.abs);
@@ -633,7 +641,7 @@ export function mountReport(el, ctx) {
     const ctxSummary = gCtx ? describeGeneContext(gCtx, st.context?.idToMeta) : null;
     return `
       <div class="rep-gene">
-        <div class="rep-gene-id">${geneBtn(e.best, e.gene)}${e.tag ? `<span class="rep-tag">${esc(e.tag)}</span>` : ''}${ctxSummary?.multiContext ? '<span class="rep-tag" title="Multiple distinct certified flanking contexts in this sample">multi-context</span>' : ''}${e.warnings.length ? '<span class="rep-tag rep-tag-warn">check alignment</span>' : ''}</div>
+        <div class="rep-gene-id">${geneBtn(e.best, e.gene)}${e.tag ? `<span class="rep-tag">${esc(e.tag)}</span>` : ''}${ctxBadgeHtml(ctxSummary)}${ctxSummary?.multiContext ? '<span class="rep-tag" title="Multiple distinct certified flanking contexts in this sample">multi-context</span>' : ''}${e.warnings.length ? '<span class="rep-tag rep-tag-warn">check alignment</span>' : ''}</div>
         <div class="rep-gene-info">
           <p class="rep-drugs">${esc(drugTxt)}</p>
           ${item.first ? `<p class="rep-meta">${esc(hitMeta(e))}</p>` : ''}
@@ -658,12 +666,15 @@ export function mountReport(el, ctx) {
       const groupsOf = [...new Set(e.classes.map(t => classGroup(t).key))];
       const drugs = groupsOf.map(key => antibioticPhrase(key, e.antibiotics)).filter(Boolean).join('; ');
       const drugTxt = drugs ? cap1(drugs) : 'Antibiotics not listed for this allele';
+      const gCtx = lookupGeneContext(st.context, e.best.db, e.best.template);
+      const ctxSummary = gCtx ? describeGeneContext(gCtx, st.context?.idToMeta) : null;
       html += `
       <div class="rep-gene">
-        <div class="rep-gene-id">${geneBtn(e.best, e.gene)}<span class="rep-tag rep-tag-muted">intrinsic</span></div>
+        <div class="rep-gene-id">${geneBtn(e.best, e.gene)}<span class="rep-tag rep-tag-muted">intrinsic</span>${ctxBadgeHtml(ctxSummary)}${ctxSummary?.multiContext ? '<span class="rep-tag" title="Multiple distinct certified flanking contexts in this sample">multi-context</span>' : ''}</div>
         <div class="rep-gene-info">
           <p class="rep-drugs">${esc(drugTxt)}</p>
           <p class="rep-meta">${esc(hitMeta(e))}</p>
+          ${ctxSummary ? `<p class="rep-context">${esc(ctxSummary.text)}</p>` : ''}
           ${evidenceHtml(e)}
           ${e.notes.map(n => `<p class="rep-note">ResFinder note: ${esc(n)}</p>`).join('')}
         </div>

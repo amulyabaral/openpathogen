@@ -510,15 +510,34 @@ html.doc-body,body.doc-body{height:auto;overflow:auto}
 .res-table tr.row-partial td{color:var(--muted)}
 .gv-check{padding:8px 18px;font-size:var(--fs-sm);color:var(--muted);border-bottom:1px solid var(--rule)}
 .gv-check-warn{color:#8a6d00}
-/* ARGjacent certified genomic context & GFA neighborhood viewer */
+/* ARGjacent certified genomic context, 3-layer flank annotator & GFA neighborhood viewer */
 .rep-context{font-size:var(--fs-sm);color:var(--ink);margin-top:2px!important}
+.rep-tag-ctx-plasmid{border-color:#7570b3;color:#544e99;background:rgba(117,112,179,.07)}
+.rep-tag-ctx-mge{border-color:#d95f98;color:#a81c62;background:rgba(231,41,138,.06)}
+.rep-tag-ctx-phage{border-color:#a6761d;color:#7d5710;background:rgba(166,118,29,.07)}
+.rep-tag-ctx-chromosomal{border-color:#1f78b4;color:#165885;background:rgba(31,120,180,.06)}
 .gv-ctx{display:flex;flex-direction:column;gap:14px}
 .gv-ctx-btns{display:flex;flex-wrap:wrap;gap:6px}
+.gv-ctx-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 14px;padding:9px 12px;border:1px solid var(--rule);border-radius:var(--r);background:var(--surface,#fafafa);font-size:var(--fs-sm)}
+.gv-ctx-call{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px}
+.gv-ctx-conf{font-size:var(--fs-xs);color:var(--muted)}
+.gv-ctx-ev{font-size:var(--fs-xs);color:var(--muted)}
+.gv-gfa-wrap{position:relative}
 .gv-gfa-svg{display:block;width:100%;height:auto;border:1px solid var(--rule);border-radius:var(--r);background:var(--bg)}
+.gv-svg-feat{cursor:pointer;transition:filter .12s ease}
+.gv-svg-feat:hover{filter:brightness(.86)}
+.gv-svg-lbl{pointer-events:none;paint-order:stroke;stroke:#fff;stroke-width:2.5px;stroke-linejoin:round}
+.gv-svg-tip{position:absolute;z-index:20;max-width:290px;padding:7px 9px;border:1px solid var(--border);border-radius:var(--r);background:rgba(255,255,255,.97);box-shadow:0 3px 10px rgba(0,0,0,.1);font-size:var(--fs-xs);line-height:1.4;pointer-events:none;display:flex;flex-direction:column;gap:2px}
+.gv-svg-tip[hidden]{display:none}
+.gv-hide-hypo .gv-svg-hypo,.gv-hide-hypo .gv-row-hypo{display:none}
 .gv-ctx-legend{flex-wrap:wrap;gap:8px 16px;margin-top:-6px}
 .gv-dot{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:middle}
 .gv-ctx-sub{display:flex;flex-direction:column;gap:6px}
+.gv-ctx-subhead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px}
+.gv-ctx-filter{display:inline-flex;align-items:center;gap:5px;font-size:var(--fs-xs);color:var(--muted);cursor:pointer;user-select:none}
 .gv-ctx-h{font-size:var(--fs-xs);font-weight:500;text-transform:uppercase;letter-spacing:var(--track-caps);color:var(--muted)}
+.gv-cat-pill{display:inline-block;font-size:11px;line-height:1.4;padding:0 6px;border-radius:9px;border:1px solid var(--cat-c,#888);color:var(--cat-c,#555);white-space:nowrap}
+.gv-feat-src{color:var(--muted);font-size:var(--fs-xs)}
 .gv-pairs{display:flex;flex-direction:column;gap:6px;font-size:var(--fs-sm)}
 .gv-pair-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:8px 10px;border:1px solid var(--rule);border-radius:var(--r)}
 @media print{.rep-standard{display:none}}

@@ -37,6 +37,24 @@ in published work.
 - Certified flanking genomic context reconstruction, two-sided pairing, and
   compacted GFA v1.0 neighborhood graphs directly from paired-end short reads.
 
+### minimap2 2.28 — MIT license
+- Source: https://github.com/lh3/minimap2 (see annotator/WASM_BUILD.md)
+- Base-level nucleotide sequence alignment of certified flanking sequences
+  against plasmid replicon, insertion sequence, transposon, and integron
+  reference templates.
+- Cite: Li H. (2018). Minimap2: pairwise alignment for nucleotide sequences.
+  *Bioinformatics* 34(18): 3094–3100.
+
+### Prodigal 2.6.3 — GNU GPL v3.0 (standalone WebAssembly module)
+- Source: https://github.com/hyattpd/Prodigal (compiled as an isolated
+  WebAssembly binary in prodigal/prodigal.wasm with bugfix patches from
+  Pyrodigal; see prodigal/WASM_BUILD.md)
+- Metagenomic (*-p meta*) *de novo* prokaryotic open reading frame prediction
+  on certified flanking sequences.
+- Cite: Hyatt D., Chen G.-L., LoCascio P.F., Land M.L., Larimer F.W.,
+  Hauser L.J. (2010). Prodigal: prokaryotic gene recognition and translation
+  initiation site identification. *BMC Bioinformatics* 11: 119.
+
 ## Databases
 
 ### Deacon panhuman-1 human index (k=31, w=61) — CC0 1.0
@@ -131,3 +149,21 @@ McMaster University and the VFDB team.
   use the live portal for the current release.
 - Cite: Dickens E., et al. (2026). A comprehensive AMR genotype–phenotype
   database (CABBAGE). *Nucleic Acids Research* 54(16): gkag780.
+
+### Flank annotation databases (`databases/flank_annot/`, built by `scripts/build-flank-db.py`)
+- **PlasmidFinder 2.2.0** — Apache License 2.0
+  (https://bitbucket.org/genomicepidemiology/plasmidfinder_db; Carattoli A.,
+  et al., *Antimicrobial Agents and Chemotherapy* 2014; 58(7): 3895–3903).
+- **MGEdb 1.1.1 / MobileElementFinder / ISfinder** — Apache License 2.0 /
+  source database terms (https://bitbucket.org/mhkjeldsen/mgedb; Johansson
+  M.H.K., et al., *Clinical Microbiology and Infection* 2021; 27(3): 470–476;
+  Siguier P., et al., *Nucleic Acids Research* 2006; 34: D32–D36).
+- **NCBI AMRFinderPlus reference sequences** — Public Domain (US Government
+  work; https://github.com/ncbi/amr; Feldgarden M., et al., *Scientific
+  Reports* 2021; 11: 12728).
+- **mobileOG-db (beatrix-1.6)** — MIT / CC BY 4.0
+  (https://github.com/clb21565/mobileOG-db; Brown C.L., et al., *Applied and
+  Environmental Microbiology* 2022; 88(18): e00991-22).
+- **UniProtKB/Swiss-Prot curated bacterial reference proteins** — CC BY 4.0
+  (https://www.uniprot.org; The UniProt Consortium, *Nucleic Acids Research*
+  2023; 51(D1): D523–D531; bacterial core set curated via Prokka, GPL-3.0).

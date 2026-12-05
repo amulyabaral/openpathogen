@@ -13,6 +13,7 @@ import { ENGINE, threadCount } from './engine.js';
 import { classifyResult } from './hits.js';
 import { alnBlocksOf, parseAlnBlock } from './aln-check.js';
 import { parseCardTemplate, parseVfdbTemplate, geneName } from './genes.js';
+import { annotateArgjacentContext } from './flank-annotator.js';
 
 export const ARGJACENT_VERSION = '0.6.0';
 const WORKER_BUILD = 'v060c';
@@ -227,7 +228,7 @@ export async function runArgjacentForResults(files, results, thresholds, opts = 
     + `(${parts.join(', ') || 'done'}; ${out.nCertain1kb} ≥1 kb certified; ${out.nPairs} two-sided pair${out.nPairs === 1 ? '' : 's'}) in ${out.seconds.toFixed(1)}s.`,
     'ok',
   );
-  return {
+  const contextResult = {
     ...out,
     skipped: false,
     targets,
@@ -235,6 +236,17 @@ export async function runArgjacentForResults(files, results, thresholds, opts = 
     templateToId,
     idToMeta,
   };
+  if (opts.annotate !== false && (out.nContexts || 0) > 0) {
+    try {
+      await annotateArgjacentContext(contextResult, {
+        onProgress: opts.onProgress,
+        log: opts.log,
+      });
+    } catch (err) {
+      opts.log?.(`Flank annotation skipped (${err.message}); certified flanking sequences and GFA are unaffected.`, 'warn');
+    }
+  }
+  return contextResult;
 }
 
 export function lookupGeneContext(contextResult, database, template) {
@@ -254,6 +266,15 @@ export function lookupGeneContext(contextResult, database, template) {
     }
     if (kept.length > 1) gfaSlice = kept.join('\n') + '\n';
   }
+  let gffSlice = '';
+  if (contextResult.annotations?.gff3Text) {
+    const seqPrefix = `${id}|`;
+    const gLines = ['##gff-version 3'];
+    for (const ln of contextResult.annotations.gff3Text.split('\n')) {
+      if (ln.startsWith(seqPrefix)) gLines.push(ln);
+    }
+    if (gLines.length > 1) gffSlice = gLines.join('\n') + '\n';
+  }
   return {
     id,
     meta: contextResult.idToMeta?.[id] || { id, gene: id },
@@ -261,6 +282,9 @@ export function lookupGeneContext(contextResult, database, template) {
     pairs: entry.pairs || [],
     uiGraph,
     gfaSlice,
+    gffSlice,
+    annotations: contextResult.annotations?.byGene?.[id] || [],
+    classification: contextResult.annotations?.classifications?.[id] || null,
     flankBp: contextResult.flanksDoc.flank_bp || 10000,
   };
 }
@@ -328,11 +352,26 @@ export function describeGeneContext(ctx, idToMeta = {}) {
     parts.push(`co-localized with ${coTxt}`);
   }
 
+  const cls = ctx.classification || null;
+  if (cls && cls.call && cls.call !== 'Unclassified' && !cls.call.startsWith('Short certified flank')) {
+    const evTxt = cls.evidence?.length ? ` [${cls.evidence.join(', ')}]` : '';
+    parts.push(`${cls.call}${evTxt}`);
+  } else if (ctx.annotations?.length) {
+    const named = [...new Set(
+      ctx.annotations
+        .filter(f => f.certified && f.cat !== 'hypothetical' && f.gene && f.gene !== 'orf')
+        .sort((a, b) => a.dNear - b.dNear)
+        .map(f => f.gene)
+    )].slice(0, 5);
+    if (named.length) parts.push(`flanking features: ${named.join(', ')}`);
+  }
+
   return {
     text: parts.join(' · ') + '.',
     leftCert: lCert,
     rightCert: rCert,
     nPairs: pairs?.length || 0,
     multiContext: (lPaths.filter(p => p.context_len >= 500).length >= 2) || (rPaths.filter(p => p.context_len >= 500).length >= 2),
+    classification: cls,
   };
 }

@@ -1,0 +1,74 @@
+# Makefile for building openpathogen's flank annotator (minimap2 v2.28 + protsearch)
+# as a single portable wasm32 WebAssembly module (runs on both wasm64 and wasm32 browsers).
+#
+#   MM2_SRC=/path/to/minimap2 emmake make -f Makefile.wasm clean all
+
+CC = emcc
+MM2_SRC ?= build-src/minimap2
+OBJDIR = build-obj
+
+MM2_OBJS = \
+	$(OBJDIR)/kthread.o \
+	$(OBJDIR)/kalloc.o \
+	$(OBJDIR)/misc.o \
+	$(OBJDIR)/bseq.o \
+	$(OBJDIR)/sketch.o \
+	$(OBJDIR)/sdust.o \
+	$(OBJDIR)/options.o \
+	$(OBJDIR)/index.o \
+	$(OBJDIR)/lchain.o \
+	$(OBJDIR)/align.o \
+	$(OBJDIR)/hit.o \
+	$(OBJDIR)/seed.o \
+	$(OBJDIR)/map.o \
+	$(OBJDIR)/format.o \
+	$(OBJDIR)/pe.o \
+	$(OBJDIR)/esterr.o \
+	$(OBJDIR)/splitidx.o \
+	$(OBJDIR)/ksw2_ll_sse.o \
+	$(OBJDIR)/ksw2_extz2_sse.o \
+	$(OBJDIR)/ksw2_extd2_sse.o \
+	$(OBJDIR)/ksw2_exts2_sse.o
+
+LOCAL_OBJS = \
+	$(OBJDIR)/protsearch.o \
+	$(OBJDIR)/annotator_wrapper.o
+
+OBJS = $(MM2_OBJS) $(LOCAL_OBJS)
+
+COMMON = -O3 -msimd128 -msse2 -DKSW_SSE2_ONLY -DHAVE_KALLOC -sUSE_ZLIB=1
+CFLAGS = -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare $(COMMON) -I$(MM2_SRC)
+
+LDFLAGS = $(COMMON) \
+	-sWASM=1 \
+	-sMODULARIZE=1 \
+	-sEXPORT_NAME='createAnnotatorModule' \
+	-sENVIRONMENT='web,worker,node' \
+	-sEXPORTED_FUNCTIONS='["_annot_mm2_load_db","_annot_mm2_free_db","_annot_mm2_db_loaded","_annot_mm2_map","_annot_prot_load_db","_annot_prot_free_db","_annot_prot_db_loaded","_annot_prot_search","_annot_get_version","_malloc","_free"]' \
+	-sEXPORTED_RUNTIME_METHODS='["ccall","cwrap","UTF8ToString","stringToUTF8","FS"]' \
+	-sALLOW_MEMORY_GROWTH=1 \
+	-sSTACK_SIZE=2097152 \
+	-sINITIAL_MEMORY=33554432 \
+	-sMAXIMUM_MEMORY=1073741824 \
+	-sFORCE_FILESYSTEM=1 \
+	-sEXIT_RUNTIME=0 \
+	-lm
+
+.PHONY: all clean
+
+all: annotator.js
+
+$(OBJDIR):
+	mkdir -p $(OBJDIR)
+
+$(OBJDIR)/%.o: $(MM2_SRC)/%.c | $(OBJDIR)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+$(OBJDIR)/%.o: %.c | $(OBJDIR)
+	$(CC) $(CFLAGS) -std=c11 -c -o $@ $<
+
+annotator.js: $(OBJS)
+	$(CC) $(CFLAGS) -o annotator.js $(OBJS) $(LDFLAGS) --no-entry
+
+clean:
+	$(RM) -r $(OBJDIR) annotator.js annotator.wasm

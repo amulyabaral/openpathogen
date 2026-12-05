@@ -1,0 +1,35 @@
+{
+  "counts": {
+    "nt_templates": 10868,
+    "prot_sequences": 36585,
+    "prot_total_aa": 13120031
+  },
+  "files": {
+    "catalog.json.gz": {
+      "bytes": 838815,
+      "sha256": "238c48a6ce8de6e2347e58e6db49b0c84e548b2de3b2c7977bef239dc946306f"
+    },
+    "nt_mge.fa.gz": {
+      "bytes": 4598774,
+      "sha256": "ba4b056b43d0f294c574131879bf9a600d85c46cd617789a4754b44313720e7c"
+    },
+    "prodigal_meta.bin.gz": {
+      "bytes": 522973,
+      "sha256": "e0cbd03a7a9c4d02853e2ae31a16b8b064f4007723a1d2b57469ca1d5f2c8058"
+    },
+    "prot_annot.pdb.gz": {
+      "bytes": 7109970,
+      "sha256": "8035638168115400f523953d8083bd718d07534e9d137cda60d15a60e35f9074"
+    }
+  },
+  "sources": {
+    "amrfinderplus": "2026-10-29.1",
+    "mgedb": "1.1.1",
+    "mobileog_db": "beatrix-1.6",
+    "plasmidfinder": "2.2.0",
+    "prodigal": "2.6.3",
+    "uniprot_sprot_bacteria": "Prokka-curated"
+  },
+  "total_bytes": 13070532,
+  "version": "1.0.0"
+}

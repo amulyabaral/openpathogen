@@ -1,0 +1,54 @@
+# Makefile for building Prodigal 2.6.3 (-p meta) as a standalone wasm32 module
+# (GPL-3.0, cleanly separated from MIT components).
+#
+#   PROD_SRC=/path/to/Prodigal emmake make -f Makefile.wasm clean all
+
+CC = emcc
+PROD_SRC ?= build-src/Prodigal
+OBJDIR = build-obj
+
+PROD_OBJS = \
+	$(OBJDIR)/bitmap.o \
+	$(OBJDIR)/dprog.o \
+	$(OBJDIR)/gene.o \
+	$(OBJDIR)/node.o \
+	$(OBJDIR)/sequence.o
+
+OBJS = $(PROD_OBJS) $(OBJDIR)/prodigal_wasm.o
+
+COMMON = -O3 -sUSE_ZLIB=1
+CFLAGS = -Wall -Wno-unused-parameter -Wno-sign-compare $(COMMON) -I$(PROD_SRC)
+
+LDFLAGS = $(COMMON) \
+	-sWASM=1 \
+	-sMODULARIZE=1 \
+	-sEXPORT_NAME='createProdigalModule' \
+	-sENVIRONMENT='web,worker,node' \
+	-sEXPORTED_FUNCTIONS='["_prodigal_load_meta","_prodigal_free_meta","_prodigal_meta_loaded","_prodigal_meta_run","_malloc","_free"]' \
+	-sEXPORTED_RUNTIME_METHODS='["ccall","cwrap","UTF8ToString","stringToUTF8","FS"]' \
+	-sALLOW_MEMORY_GROWTH=1 \
+	-sSTACK_SIZE=2097152 \
+	-sINITIAL_MEMORY=33554432 \
+	-sMAXIMUM_MEMORY=536870912 \
+	-sFORCE_FILESYSTEM=1 \
+	-sEXIT_RUNTIME=0 \
+	-lm
+
+.PHONY: all clean
+
+all: prodigal.js
+
+$(OBJDIR):
+	mkdir -p $(OBJDIR)
+
+$(OBJDIR)/%.o: $(PROD_SRC)/%.c | $(OBJDIR)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+$(OBJDIR)/%.o: %.c | $(OBJDIR)
+	$(CC) $(CFLAGS) -std=c11 -c -o $@ $<
+
+prodigal.js: $(OBJS)
+	$(CC) $(CFLAGS) -o prodigal.js $(OBJS) $(LDFLAGS) --no-entry
+
+clean:
+	$(RM) -r $(OBJDIR) prodigal.js prodigal.wasm

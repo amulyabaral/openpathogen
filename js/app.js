@@ -21,6 +21,9 @@ import {
 import {
   lookupGeneContext, runArgjacentForResults, extractTargetGenesFromResults, ARGJACENT_VERSION,
 } from './argjacent.js';
+import {
+  isFlankAnnotCached, preloadFlankAnnotDb, resetFlankAnnotWorker,
+} from './flank-annotator.js';
 import { sweepStaleTmpRuns, acquireTmpRun, acquireWakeLock } from './opfs-tmp.js';
 
 // This build, for the hAMRonization analysis_software_version: the ?v= of
@@ -43,6 +46,7 @@ const state = {
   removeHost: false,   // remove human reads (Deacon) before the databases
   hostCached: false,   // the human index is in the IndexedDB cache
   runContext: true,    // reconstruct certified flanking DNA + GFA with ARGjacent (paired-end)
+  flankCached: false,  // the 3-layer flank annotation DB is in the IndexedDB cache
   keepIntermediates: false, // compress & retain fastp/Deacon .fastq.gz for download (off by default for speed)
 };
 
@@ -211,14 +215,42 @@ function setupIntermediatesOption() {
   });
 }
 
+const FLANK_ANNOT_SIZE = '12.5 MB';
+let flankDownload = null; // { pct, promise } while flank_annot databases download
+
 function setupContextOption() {
   const cb = document.getElementById('opt-context');
   if (!cb) return;
   cb.checked = state.runContext;
   cb.addEventListener('change', () => {
     state.runContext = cb.checked;
+    if (cb.checked && state.readType === 'paired') downloadFlankAnnot();
     renderContextUi();
   });
+  renderContextUi();
+}
+
+function downloadFlankAnnot() {
+  if (flankDownload || state.flankCached) return;
+  const gen = cacheGen;
+  const entry = { pct: null, promise: null };
+  flankDownload = entry;
+  term.push(`Downloading flank annotation databases (${FLANK_ANNOT_SIZE}: MGEs, replicons, mobileOG & Swiss-Prot)…`, 'info');
+  entry.promise = preloadFlankAnnotDb((got, total) => {
+    entry.pct = total ? Math.min(100, Math.round(100 * got / total)) : null;
+    renderContextUi();
+  })
+    .then(async () => {
+      if (gen === cacheGen) state.flankCached = await isFlankAnnotCached().catch(() => false);
+      term.push('Flank annotation databases cached.', 'ok');
+    })
+    .catch((err) => {
+      term.push(`Could not preload flank annotation databases: ${err.message}`, 'warn');
+    })
+    .finally(() => {
+      flankDownload = null;
+      renderContextUi();
+    });
   renderContextUi();
 }
 
@@ -226,11 +258,22 @@ function renderContextUi() {
   const row = document.getElementById('context-check');
   const cb = document.getElementById('opt-context');
   const sizeEl = document.getElementById('context-size');
+  const bar = row?.querySelector('.db-prog > i');
   if (!row || !cb) return;
   const paired = state.readType === 'paired';
   cb.disabled = !paired;
   row.classList.toggle('db-waiting', !paired);
-  if (sizeEl) sizeEl.textContent = paired ? 'paired-end' : 'needs paired-end';
+  row.classList.toggle('downloading', paired && !!flankDownload);
+  if (!paired) {
+    if (sizeEl) sizeEl.textContent = 'needs paired-end';
+    if (bar) bar.style.width = '0';
+  } else if (flankDownload) {
+    if (sizeEl) sizeEl.textContent = dlStatus(flankDownload);
+    if (bar) bar.style.width = (flankDownload.pct || 3) + '%';
+  } else {
+    if (sizeEl) sizeEl.textContent = FLANK_ANNOT_SIZE + (state.flankCached ? ' · cached' : '');
+    if (bar) bar.style.width = '0';
+  }
 }
 
 // ── fastp settings panel ──
@@ -337,6 +380,7 @@ function renderSteps() {
   const note = document.getElementById('settings-note');
   if (note) note.textContent = state.loadingReads ? SETTINGS_LOADING : any ? SETTINGS_NEED_PAIR : SETTINGS_NEXT;
   if (ready && !settingsShown) revealSettings();
+  if (ready && state.readType === 'paired' && state.runContext) downloadFlankAnnot();
   settingsShown = ready;
 }
 
@@ -875,7 +919,9 @@ function setupDbSelect() {
       if (db.key === 'pointfinder') continue; // per species, when one is given
       try { if (await isDatabaseCached(db.key, keys)) state.dbCached.add(db.key); } catch (_) { /* cache check is best-effort */ }
     }
+    try { if (await isFlankAnnotCached(keys)) state.flankCached = true; } catch (_) { /* cache check is best-effort */ }
     renderDbUi();
+    renderContextUi();
     if (state.selectedDbs.has('resfinder')) downloadDb('resfinder');
   })();
   loadPointFinderManifest()
@@ -1074,8 +1120,11 @@ async function clearCachedData() {
     const n = await clearDBCache();
     state.dbCached.clear();
     state.hostCached = false;
+    state.flankCached = false;
+    resetFlankAnnotWorker();
     renderDbUi();
     renderHostUi();
+    renderContextUi();
     term.push(`Cleared ${n} cached item${n === 1 ? '' : 's'} from this browser: database indexes, the human index, CABBAGE snapshots and any example or fetched-run reads.`, 'ok');
     term.push('Selected databases download again the next time they are used. Nothing was uploaded; the cache was only on this device.', 'info');
   } catch (err) {
@@ -1293,7 +1342,7 @@ function renderComprehensive({ qc, qcHtml, qcReads, host, context, analysisFiles
       <summary><span class="ev-name">Gene table · ${esc(name)}</span><span class="ev-meta${ok ? '' : ' ev-failed'}">${meta}</span></summary>
       <div class="ev-body">
         ${!ok ? '<p class="empty">This step failed. Open the Logs panel below for details.</p>'
-          : (called.length || partial.length) ? renderResTable(called, partial, r) + belowNote
+          : (called.length || partial.length) ? renderResTable(called, partial, r, context) + belowNote
           : '<p class="empty">No genes detected.</p>' + belowNote}
       </div>
     </details>`;
@@ -1590,7 +1639,11 @@ function bindGeneViewer(area, result, thresholds) {
 }
 
 function attachContextToDownloads(dlFiles, context) {
-  for (const k of ['argjacent_summary.tsv', 'argjacent_contexts.tsv', 'argjacent_flanks.fa', 'argjacent_pairs.tsv', 'argjacent_flanks.json', 'argjacent.gfa']) {
+  for (const k of [
+    'argjacent_summary.tsv', 'argjacent_contexts.tsv', 'argjacent_flanks.fa',
+    'argjacent_pairs.tsv', 'argjacent_flanks.json', 'argjacent.gfa',
+    'argjacent_annotations.gff3', 'argjacent_annotations.tsv',
+  ]) {
     delete dlFiles[k];
   }
   if (!context || context.skipped || context.error) return;
@@ -1600,6 +1653,8 @@ function attachContextToDownloads(dlFiles, context) {
   if (context.pairsTsv) dlFiles['argjacent_pairs.tsv'] = { data: context.pairsTsv, binary: false };
   if (context.flanksJson) dlFiles['argjacent_flanks.json'] = { data: context.flanksJson, binary: false };
   if (context.gfaText) dlFiles['argjacent.gfa'] = { data: context.gfaText, binary: false };
+  if (context.annotations?.gff3Text) dlFiles['argjacent_annotations.gff3'] = { data: context.annotations.gff3Text, binary: false };
+  if (context.annotations?.tsvText) dlFiles['argjacent_annotations.tsv'] = { data: context.annotations.tsvText, binary: false };
 }
 
 function renderArgjacentCard(context, offerOnDemand = false) {
@@ -1608,7 +1663,7 @@ function renderArgjacentCard(context, offerOnDemand = false) {
     <details class="ev ev-qc ev-argj" open>
       <summary><span class="ev-name">Genomic context · ARGjacent ${esc(ARGJACENT_VERSION)}</span><span class="ev-meta">not run</span></summary>
       <div class="ev-body">
-        <p class="opt-note">Reconstruct certified ±10 kb flanking DNA, co-localized gene links, two-sided pairs, and a GFA v1.0 neighborhood graph around the called genes directly from these paired-end reads.</p>
+        <p class="opt-note">Reconstruct certified ±10 kb flanking DNA, two-sided pairs, de novo flanking ORFs, MGEs/plasmids/integrons, and a GFA v1.0 neighborhood graph around the called genes directly from these paired-end reads.</p>
         <div class="qc-dl">
           <button class="btn" type="button" data-argj-run>Reconstruct genomic context (ARGjacent)</button>
         </div>
@@ -1631,7 +1686,13 @@ function renderArgjacentCard(context, offerOnDemand = false) {
     </details>`;
   }
   const nGenes = context.targets?.length || 0;
-  const meta = `${fmtCount(context.nContexts || 0)} context${context.nContexts === 1 ? '' : 's'} · ${fmtCount(context.nCertain1kb || 0)} ≥1 kb certified`;
+  const ast = context.annotations?.stats || null;
+  const metaBits = [
+    `${fmtCount(context.nContexts || 0)} context${context.nContexts === 1 ? '' : 's'}`,
+    `${fmtCount(context.nCertain1kb || 0)} ≥1 kb certified`,
+  ];
+  if (ast && ast.features > 0) metaBits.push(`${fmtCount(ast.features)} annotated feature${ast.features === 1 ? '' : 's'}`);
+  const meta = metaBits.join(' · ');
   return `
     <details class="ev ev-qc ev-argj">
       <summary><span class="ev-name">Genomic context · ARGjacent ${esc(ARGJACENT_VERSION)}</span><span class="ev-meta">${esc(meta)}</span></summary>
@@ -1641,17 +1702,21 @@ function renderArgjacentCard(context, offerOnDemand = false) {
           <div class="qc-cell"><span class="qc-val">${fmtCount(context.nContexts || 0)}</span><span class="qc-key">flanking contexts</span></div>
           <div class="qc-cell"><span class="qc-val">${fmtCount(context.nCertain1kb || 0)}</span><span class="qc-key">certified ≥1 kb</span></div>
           <div class="qc-cell"><span class="qc-val">${fmtCount(context.nPairs || 0)}</span><span class="qc-key">two-sided pairs</span></div>
+          ${ast ? `<div class="qc-cell"><span class="qc-val">${fmtCount(ast.orfs || 0)}</span><span class="qc-key">flanking ORFs</span></div>` : ''}
+          ${ast ? `<div class="qc-cell"><span class="qc-val">${fmtCount(ast.mgeHits || 0)}</span><span class="qc-key">MGE / plasmid hits</span></div>` : ''}
         </div>
         <div class="qc-dl">
           <span class="qc-dl-label">ARGjacent output</span>
           <button class="qc-dl-btn" type="button" data-argj-dl="gfa">argjacent.gfa ↓</button>
+          ${context.annotations?.gff3Text ? '<button class="qc-dl-btn" type="button" data-argj-dl="gff3">annotations.gff3 ↓</button>' : ''}
+          ${context.annotations?.tsvText ? '<button class="qc-dl-btn" type="button" data-argj-dl="annot_tsv">annotations.tsv ↓</button>' : ''}
           <button class="qc-dl-btn" type="button" data-argj-dl="summary">summary.tsv ↓</button>
           <button class="qc-dl-btn" type="button" data-argj-dl="contexts">contexts.tsv ↓</button>
           <button class="qc-dl-btn" type="button" data-argj-dl="pairs">pairs.tsv ↓</button>
           <button class="qc-dl-btn" type="button" data-argj-dl="flanks">flanks.fa ↓</button>
           <button class="qc-dl-btn" type="button" data-argj-dl="json">flanks.json ↓</button>
         </div>
-        <p class="opt-note">Click any detected gene above and open its <b>Context (GFA)</b> tab to explore the compacted neighborhood graph in your browser, or load <code>argjacent.gfa</code> into Bandage.</p>
+        <p class="opt-note">Click any detected gene above and open its <b>Context (GFA)</b> tab to explore directional ORFs, mobile elements, plasmid replicons, and the compacted neighborhood graph in your browser, or load <code>argjacent.gfa</code> into Bandage.</p>
       </div>
     </details>`;
 }
@@ -1665,6 +1730,8 @@ function bindArgjacentCard(area) {
       const c = current.context;
       const map = {
         gfa: [c.gfaText, `${current.sampleName}_argjacent.gfa`, 'text/plain'],
+        gff3: [c.annotations?.gff3Text, `${current.sampleName}_argjacent_annotations.gff3`, 'text/plain'],
+        annot_tsv: [c.annotations?.tsvText, `${current.sampleName}_argjacent_annotations.tsv`, 'text/tab-separated-values'],
         summary: [c.summaryTsv, `${current.sampleName}_argjacent_summary.tsv`, 'text/tab-separated-values'],
         contexts: [c.contextsTsv, `${current.sampleName}_argjacent_contexts.tsv`, 'text/tab-separated-values'],
         pairs: [c.pairsTsv, `${current.sampleName}_argjacent_pairs.tsv`, 'text/tab-separated-values'],
@@ -1695,6 +1762,7 @@ function bindArgjacentCard(area) {
         current.context = ctx;
         attachContextToDownloads(current.dlFiles, ctx);
         current.report?.setContext?.(ctx);
+        refreshTableContextBadges(area, ctx);
         slot.innerHTML = renderArgjacentCard(ctx, false);
       } catch (err) {
         const failed = { error: err.message };
@@ -1820,7 +1888,33 @@ const fmtNum = (v, digits, suffix) => {
 // closest allele (hits.js). A called gene with a warning from its reads is
 // marked "check alignment". The raw template name is the gene button's
 // tooltip and the gene viewer's subtitle.
-function renderResTable(called, partial, result) {
+function contextBadgeForTemplate(context, db, template) {
+  const gCtx = lookupGeneContext(context, db, template);
+  const cls = gCtx?.classification;
+  if (!cls?.badge) return '';
+  const toneCls = cls.tone && cls.tone !== 'muted' ? ` rep-tag-ctx-${esc(cls.tone)}` : ' rep-tag-muted';
+  const tip = cls.evidence?.length ? `${cls.call} (${cls.evidence.join(', ')})` : cls.call;
+  return ` <span class="rep-tag gv-ctx-badge${toneCls}" title="${esc(tip)}">${esc(cls.badge)}</span>`;
+}
+
+function refreshTableContextBadges(area, context) {
+  if (!current?.results) return;
+  current.results.forEach((r, i) => {
+    if (!r || r.database === 'pointfinder') return;
+    const sec = area.querySelector(`[data-section="${i}"]`);
+    if (!sec) return;
+    sec.querySelectorAll('tr[data-template]').forEach((tr) => {
+      const cell = tr.querySelector('td[data-k="gene"]');
+      if (!cell) return;
+      cell.querySelectorAll('.gv-ctx-badge').forEach(el => el.remove());
+      if (tr.classList.contains('row-partial')) return;
+      const html = contextBadgeForTemplate(context, r.database, tr.dataset.template);
+      if (html) cell.insertAdjacentHTML('beforeend', html);
+    });
+  });
+}
+
+function renderResTable(called, partial, result, context = null) {
   const db = result.database;
   const cols = [
     { key: 'gene', label: 'Gene', width: 170 },
@@ -1854,8 +1948,10 @@ function renderResTable(called, partial, result) {
         : `Found at the identity threshold, but covering less of the gene than the coverage threshold asks${phrase ? `: ${phrase}` : ''}.`;
     const tag = h.by === 'stop' ? 'stop codon' : h.by === 'frameshift' ? 'frameshift' : 'partial';
     const pooledFrom = h.pooled && h.members?.length > 1 ? ` (with the reads of ${h.members.slice(1).map(m => m.template).join(', ')})` : '';
+    const ctxMark = status === 'called' ? contextBadgeForTemplate(context, db, row.Template) : '';
     const marks = (status === 'partial'
       ? ` <span class="rep-tag rep-tag-muted" title="${esc(partialTitle)}">${tag}</span>` : '')
+      + ctxMark
       + (warnings.length ? ` <span class="rep-tag rep-tag-warn" title="${esc(warnings.join(' '))} Open the gene to see its reads.">check alignment</span>` : '');
     const n = h.numbers || {};
     const cells = {

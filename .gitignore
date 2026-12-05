@@ -86,9 +86,12 @@ fastp/build-src/
 # wasm32 KMA objects (Makefile.wasm32)
 kma/build32/
 
-# ARGjacent build object directories
+# ARGjacent & Flank Annotator build object directories
 argjacent/build64/
 argjacent/build32/
+annotator/build-obj/
+annotator/build-src/
+prodigal/build-obj/
 
 # Deacon build tree (deacon/build.sh). The frozen human index (239 MiB) is
 # over GitHub's file limit; deacon/build.sh --index rebuilds it and
