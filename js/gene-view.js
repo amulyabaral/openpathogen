@@ -13,6 +13,7 @@ import { describeHit, cardAroUrl } from './genes.js';
 import { indexAln, alignmentCheck, alignmentWarning } from './aln-check.js';
 import { matrixOf, depthOf } from './evidence.js';
 import { listedAt } from './pointfinder.js';
+import { STOP_LABELS, PAIR_TIER_LABELS, fmtBp } from './argjacent.js';
 
 // ── Public entry point ──
 
@@ -25,7 +26,7 @@ import { listedAt } from './pointfinder.js';
 // mutations } (app.js pointGene): how many of its listed positions were
 // read, and the mutations found on it, shown instead of the alignment check
 // (a reference gene of the species is not a resistance gene to check).
-export function openGeneViewer(row, result, gene = null, point = null) {
+export function openGeneViewer(row, result, gene = null, point = null, context = null) {
   if (!row || !row.Template) return;
   const template = row.Template;
   const viz = getViz(result);
@@ -46,7 +47,7 @@ export function openGeneViewer(row, result, gene = null, point = null) {
   const missing = ev?.missing?.map(g => g.extent) || [];
 
   const info = describeHit(template, result.database, row);
-  buildModal({ template, row, gene, point, info, dbLabel: result.dbLabel, consensus, alnBlock, depth, variants, missing, pooled });
+  buildModal({ template, row, gene, point, context, info, dbLabel: result.dbLabel, consensus, alnBlock, depth, variants, missing, pooled });
 }
 
 // The pooled consensus as a sequence (evidence.js consensusColumns shape),
@@ -137,10 +138,13 @@ function variantType(ref, alt) {
 let activeOverlay = null;
 let lastFocus = null; // element to give focus back to when the dialog closes
 
-function buildModal({ template, row, gene, point, info, dbLabel, consensus, alnBlock, depth, variants, missing = [], pooled = false }) {
+function buildModal({ template, row, gene, point, context, info, dbLabel, consensus, alnBlock, depth, variants, missing = [], pooled = false }) {
   closeViewer();
 
-  const haveAny = consensus || alnBlock || depth.length || variants.length;
+  const ctxPathsCount = context?.entry
+    ? ((context.entry.left?.paths?.length || 0) + (context.entry.right?.paths?.length || 0))
+    : 0;
+  const haveAny = consensus || alnBlock || depth.length || variants.length || ctxPathsCount > 0;
   const meanDepth = depth.length ? depth.reduce((a, b) => a + b, 0) / depth.length : 0;
   const maxDepth = arrMax(depth);
   // What the reads say about the gene (hits.js), or without it the
@@ -184,6 +188,7 @@ function buildModal({ template, row, gene, point, info, dbLabel, consensus, alnB
         <button class="gv-tab" type="button" data-tab="seq">Consensus</button>
         <button class="gv-tab" type="button" data-tab="aln">Alignment</button>
         <button class="gv-tab" type="button" data-tab="var">Variants <span class="gv-count">${variants.length}</span></button>
+        ${context ? `<button class="gv-tab" type="button" data-tab="ctx">Context (GFA) <span class="gv-count">${ctxPathsCount}</span></button>` : ''}
       </div>
       <div class="gv-body">
         ${haveAny ? '' : '<p class="empty">No sequence-level data was produced for this hit.</p>'}
@@ -206,6 +211,7 @@ function buildModal({ template, row, gene, point, info, dbLabel, consensus, alnB
         <div class="gv-panel" data-panel="var" hidden>
           ${renderVariants(variants)}
         </div>
+        ${context ? `<div class="gv-panel" data-panel="ctx" hidden>${renderContextPanel(context, info.name)}</div>` : ''}
       </div>
     </div>`;
 
@@ -231,6 +237,8 @@ function buildModal({ template, row, gene, point, info, dbLabel, consensus, alnB
       setTimeout(() => { copyBtn.textContent = 'Copy FASTA'; }, 1200);
     });
   });
+
+  if (context) bindContextPanelActions(overlay, context, info.name);
 
   // Coverage canvas is the default tab — draw once it has layout width.
   if (depth.length) requestAnimationFrame(() => drawCoverage(overlay, depth, variants, meanDepth, missing));
@@ -444,6 +452,224 @@ function drawCoverage(overlay, depth, variants, mean, missing = []) {
   };
   canvas._draw = draw;
   draw();
+}
+
+// ── Genomic context & GFA neighborhood diagram ──
+
+function renderContextPanel(context, displayGene) {
+  const { entry, pairs, uiGraph, id } = context;
+  const lPaths = entry?.left?.paths || [];
+  const rPaths = entry?.right?.paths || [];
+  if (!lPaths.length && !rPaths.length) {
+    return '<p class="empty">No flanking reads were recruited around this gene.</p>';
+  }
+
+  let html = '<div class="gv-ctx">';
+  html += `<div class="gv-seqtools">
+    <span class="gv-hint">Compacted GFA v1.0 neighborhood graph · 5′ → 3′ along ${esc(displayGene)}</span>
+    <div class="gv-ctx-btns">
+      <button class="btn gv-copy-flanks" type="button">Copy flanks FASTA</button>
+      ${context.gfaSlice ? '<button class="btn gv-dl-gfa" type="button">Download .gfa</button>' : ''}
+    </div>
+  </div>`;
+
+  if (uiGraph) {
+    html += renderGfaSvg(uiGraph, entry, displayGene);
+  }
+
+  html += `<div class="gv-legend gv-ctx-legend">
+    <span><i class="gv-dot" style="background:#d95f02"></i> focal gene</span>
+    <span><i class="gv-dot" style="background:#1b9e77"></i> certified flank (<code>certain_bp</code>)</span>
+    <span><i class="gv-dot" style="background:#66a61e"></i> gene-end anchored</span>
+    <span><i class="gv-dot" style="background:#b3b3b3"></i> unverified candidate beyond cutoff</span>
+  </div>`;
+
+  if (pairs?.length > 0) {
+    html += `<div class="gv-ctx-sub"><h4 class="gv-ctx-h">Certified two-sided loci (${pairs.length})</h4><div class="gv-pairs">`;
+    for (const pr of pairs) {
+      const tierTxt = PAIR_TIER_LABELS[pr.tier] || pr.tier;
+      html += `<div class="gv-pair-row">
+        <b>${esc(pr.id)}</b> · <code>left:${esc(pr.left_id)}</code> (${fmtBp(pr.left_certain_bp)}, ${pr.left_depth.toFixed(0)}×)
+        + <b>${esc(displayGene)}</b> +
+        <code>right:${esc(pr.right_id)}</code> (${fmtBp(pr.right_certain_bp)}, ${pr.right_depth.toFixed(0)}×)
+        <span class="rep-tag">${esc(tierTxt)}</span>
+      </div>`;
+    }
+    html += '</div></div>';
+  }
+
+  html += `<div class="gv-ctx-sub"><h4 class="gv-ctx-h">Candidate flanking paths</h4>
+    <div class="table-wrap gv-vwrap"><table class="res-table gv-vtable"><thead><tr>
+      <th>Side</th><th>ID</th><th>Certified</th><th>Total length</th><th>Depth</th><th>Limit reason</th><th>Co-localized genes</th><th>Sequence</th>
+    </tr></thead><tbody>`;
+
+  for (const [sd, label, paths] of [['left', 'Upstream (5′)', lPaths], ['right', 'Downstream (3′)', rPaths]]) {
+    paths.forEach((p, idx) => {
+      const certNote = p.end_len > p.context_len ? ` (${fmtBp(p.end_len)} end)` : '';
+      const stopWhy = p.context_len >= p.flank_len - 30 && p.stop === 'reached_target'
+        ? 'reached target'
+        : (STOP_LABELS[p.certain_stop] || p.certain_stop);
+      const co = (p.genes || []).map(g => `${g.gene} (${g.strand}, ${fmtBp(g.from_bp)}${g.certain ? '' : '?'})`).join(', ') || '—';
+      html += `<tr>
+        <td>${esc(label)}</td>
+        <td><code>${esc(p.id)}</code>${p.main ? ' <span class="rep-tag rep-tag-muted">main</span>' : ''}</td>
+        <td><b>${esc(fmtBp(p.context_len))}</b>${esc(certNote)}</td>
+        <td>${esc(fmtBp(p.flank_len))}</td>
+        <td>${Math.round(p.depth)}×</td>
+        <td>${esc(stopWhy)}</td>
+        <td>${esc(co)}</td>
+        <td><button type="button" class="link-btn gv-copy-one" data-side="${sd}" data-idx="${idx}" title="Copy ${esc(id)}|${sd}|${esc(p.id)} FASTA">Copy (${p.flank_len.toLocaleString('en-US')} bp)</button></td>
+      </tr>`;
+    });
+  }
+  html += '</tbody></table></div></div></div>';
+  return html;
+}
+
+function renderGfaSvg(uiGraph, entry, displayGene) {
+  const W = 820;
+  const geneW = 110;
+  const padX = 24;
+  const sideW = (W - geneW - 2 * padX) / 2;
+  const maxLeftBp = Math.max(500, ...uiGraph.leftSegs.map(s => s.d1), 1000);
+  const maxRightBp = Math.max(500, ...uiGraph.rightSegs.map(s => s.d1), 1000);
+  const maxBp = Math.max(maxLeftBp, maxRightBp);
+
+  const lPaths = entry?.left?.paths || [];
+  const rPaths = entry?.right?.paths || [];
+  const nRows = Math.max(1, lPaths.length, rPaths.length);
+  const rowGap = nRows <= 4 ? 22 : (nRows <= 8 ? 17 : 13);
+  const H = Math.max(118, 52 + (nRows - 1) * rowGap + 34);
+  const midY = Math.round((H - 18) / 2);
+
+  const assignSideLayout = (segs, paths, isLeft) => {
+    const laneByCand = new Map();
+    const m = paths.length;
+    paths.forEach((p, idx) => {
+      const offset = (idx - (m - 1) / 2) * rowGap;
+      laneByCand.set(p.id, midY + offset);
+    });
+    const geom = new Map();
+    const gLeftX = padX + sideW;
+    const gRightX = gLeftX + geneW;
+    for (const s of segs) {
+      const ys = (s.cands || []).map(cid => laneByCand.get(cid)).filter(y => y !== undefined);
+      const y = ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : midY;
+      let x0, x1;
+      if (isLeft) {
+        // Outward d0 -> d1 goes leftward from gLeftX
+        x1 = gLeftX - (s.d0 / maxBp) * sideW;
+        x0 = gLeftX - (s.d1 / maxBp) * sideW;
+      } else {
+        // Outward d0 -> d1 goes rightward from gRightX
+        x0 = gRightX + (s.d0 / maxBp) * sideW;
+        x1 = gRightX + (s.d1 / maxBp) * sideW;
+      }
+      const sw = Math.max(3.5, Math.min(11, 2.5 + 1.8 * Math.log10(Math.max(1, s.dp || 1))));
+      geom.set(s.id, { ...s, x0, x1, y, sw });
+    }
+    return geom;
+  };
+
+  const lGeom = assignSideLayout(uiGraph.leftSegs, lPaths, true);
+  const rGeom = assignSideLayout(uiGraph.rightSegs, rPaths, false);
+  const gLeftX = padX + sideW;
+  const gRightX = gLeftX + geneW;
+  const gSegId = `${uiGraph.gid}|GENE`;
+
+  let svg = `<svg class="gv-gfa-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Compacted GFA neighborhood graph around ${esc(displayGene)}">`;
+
+  // Subtle distance ruler ticks
+  const stepBp = maxBp >= 6000 ? 5000 : (maxBp >= 2000 ? 1000 : 500);
+  for (let d = stepBp; d <= maxBp; d += stepBp) {
+    const lx = (gLeftX - (d / maxBp) * sideW).toFixed(1);
+    const rx = (gRightX + (d / maxBp) * sideW).toFixed(1);
+    const lbl = d >= 1000 ? `${d / 1000}kb` : `${d}bp`;
+    svg += `<line x1="${lx}" y1="12" x2="${lx}" y2="${H - 22}" stroke="#eee" stroke-width="1"/>`;
+    svg += `<text x="${lx}" y="${H - 7}" text-anchor="middle" fill="#888" font-size="10">−${lbl}</text>`;
+    svg += `<line x1="${rx}" y1="12" x2="${rx}" y2="${H - 22}" stroke="#eee" stroke-width="1"/>`;
+    svg += `<text x="${rx}" y="${H - 7}" text-anchor="middle" fill="#888" font-size="10">+${lbl}</text>`;
+  }
+
+  // 0M blunt-end links (curved Bezier connectors at forks)
+  const epOf = (sid) => {
+    if (sid === gSegId) return { x0: gLeftX, x1: gRightX, y: midY };
+    return lGeom.get(sid) || rGeom.get(sid) || null;
+  };
+  for (const [u, v] of (uiGraph.links || [])) {
+    const a = epOf(u), b = epOf(v);
+    if (!a || !b) continue;
+    const xA = a.x1, yA = a.y, xB = b.x0, yB = b.y;
+    if (Math.abs(xA - xB) < 0.5 && Math.abs(yA - yB) < 0.5) continue;
+    const mx = ((xA + xB) / 2).toFixed(1);
+    svg += `<path d="M ${xA.toFixed(1)} ${yA.toFixed(1)} C ${mx} ${yA.toFixed(1)}, ${mx} ${yB.toFixed(1)}, ${xB.toFixed(1)} ${yB.toFixed(1)}" fill="none" stroke="#888" stroke-width="1.3" stroke-opacity="0.65"/>`;
+  }
+
+  // Flanking segments
+  for (const seg of [...lGeom.values(), ...rGeom.values()]) {
+    const x0 = Math.min(seg.x0, seg.x1), x1 = Math.max(seg.x0, seg.x1);
+    const lenPx = Math.max(2.5, x1 - x0);
+    const title = `${seg.id} · ${seg.ln.toLocaleString('en-US')} bp (${seg.d0}–${seg.d1} bp from gene) · ${seg.dp.toFixed(1)}× depth · ${seg.tp}`;
+    svg += `<line x1="${x0.toFixed(1)}" y1="${seg.y.toFixed(1)}" x2="${(x0 + lenPx).toFixed(1)}" y2="${seg.y.toFixed(1)}" stroke="${seg.cl}" stroke-width="${seg.sw.toFixed(1)}" stroke-linecap="butt"><title>${esc(title)}</title></line>`;
+  }
+
+  // Central focal gene arrow (5' -> 3')
+  const gh = 22;
+  const gy0 = midY - gh / 2, gy1 = midY + gh / 2;
+  const tipX = gRightX, notchX = gRightX - 10;
+  const gTitle = `${displayGene} · ${uiGraph.geneLen.toLocaleString('en-US')} bp · ${uiGraph.geneDepth.toFixed(1)}× depth`;
+  svg += `<polygon points="${gLeftX.toFixed(1)},${gy0.toFixed(1)} ${notchX.toFixed(1)},${gy0.toFixed(1)} ${tipX.toFixed(1)},${midY.toFixed(1)} ${notchX.toFixed(1)},${gy1.toFixed(1)} ${gLeftX.toFixed(1)},${gy1.toFixed(1)}" fill="#d95f02"><title>${esc(gTitle)}</title></polygon>`;
+  const shortLbl = displayGene.length > 14 ? displayGene.slice(0, 13) + '…' : displayGene;
+  svg += `<text x="${((gLeftX + notchX) / 2).toFixed(1)}" y="${(midY + 4).toFixed(1)}" text-anchor="middle" fill="#fff" font-size="11" font-weight="600">${esc(shortLbl)}</text>`;
+  svg += '</svg>';
+  return svg;
+}
+
+function bindContextPanelActions(overlay, context, displayGene) {
+  const { entry, id } = context;
+  const copyAll = overlay.querySelector('.gv-copy-flanks');
+  if (copyAll) {
+    copyAll.addEventListener('click', () => {
+      const lines = [];
+      for (const sd of ['left', 'right']) {
+        for (const p of (entry?.[sd]?.paths || [])) {
+          lines.push(`>${id}|${sd}|${p.id} len=${p.flank_len} certain=${p.context_len} depth=${Math.round(p.depth)} stop=${p.stop}`);
+          for (let i = 0; i < p.flank.length; i += 80) lines.push(p.flank.slice(i, i + 80));
+        }
+      }
+      navigator.clipboard?.writeText(lines.join('\n') + '\n').then(() => {
+        copyAll.textContent = 'Copied';
+        setTimeout(() => { copyAll.textContent = 'Copy flanks FASTA'; }, 1200);
+      });
+    });
+  }
+
+  const dlGfa = overlay.querySelector('.gv-dl-gfa');
+  if (dlGfa && context.gfaSlice) {
+    dlGfa.addEventListener('click', () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([context.gfaSlice], { type: 'text/plain' }));
+      a.download = `${displayGene.replace(/[^A-Za-z0-9._-]+/g, '_')}.gfa`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    });
+  }
+
+  overlay.querySelectorAll('.gv-copy-one').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sd = btn.dataset.side;
+      const idx = Number(btn.dataset.idx);
+      const p = entry?.[sd]?.paths?.[idx];
+      if (!p) return;
+      const lines = [`>${id}|${sd}|${p.id} len=${p.flank_len} certain=${p.context_len} depth=${Math.round(p.depth)} stop=${p.stop}`];
+      for (let i = 0; i < p.flank.length; i += 80) lines.push(p.flank.slice(i, i + 80));
+      const orig = btn.textContent;
+      navigator.clipboard?.writeText(lines.join('\n') + '\n').then(() => {
+        btn.textContent = 'Copied';
+        setTimeout(() => { btn.textContent = orig; }, 1200);
+      });
+    });
+  });
 }
 
 // ── util ──

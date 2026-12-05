@@ -43,9 +43,13 @@ code, flushes stdio, and ends the calling thread — the module stays alive
 ## Patch contents (`wasm-port.patch`)
 
 1. **`src/wasm_wrapper.cpp` (new)** — `fastp_run` / `fastp_state` /
-   `fastp_code` and the `exit()` override described above. The JS side calls
-   `fastp_run` via `ccall` after staging inputs into MEMFS.
-2. **`src/evaluator.cpp`** — adapter-detection `count*size` compared in
+   `fastp_code`, instant main-thread completion notification (`_onFastpDone`),
+   and the `exit()` override described above.
+2. **`src/fastqreader.cpp`** — sets a **4 MiB** `gzbuffer` (`4 << 20`) and
+   `stdio` buffer under `#ifdef __EMSCRIPTEN__` so `WORKERFS` `FileReaderSync`
+   streaming issues ~256 slice reads per GB instead of hundreds of thousands of
+   8 KiB syscalls.
+3. **`src/evaluator.cpp`** — adapter-detection `count*size` compared in
    `long long` under `#ifdef __EMSCRIPTEN__`. A no-op on this wasm64 (LP64)
    build and on native LP64, but protects the latent ILP32/LLP64 overflow
    (also present in 64-bit Windows builds) if the tree is ever built wasm32
@@ -58,13 +62,13 @@ reported duplication rate byte-identical to native fastp on full samples.
 ## Build
 
 From a fresh upstream clone (or the pristine tree in
-`benchmark/fastp_val/fastp-src/`), with the repo's `emsdk/` activated:
+`benchmark/fastp_val/fastp-src/`), with `emsdk/` activated:
 
 ```bash
 git clone https://github.com/OpenGene/fastp && cd fastp
 git checkout v0.22.0
 git apply /path/to/openpathogen/fastp/wasm-port.patch
-source /path/to/openpathogen/emsdk/emsdk_env.sh
+source /path/to/emsdk/emsdk_env.sh
 em++ -O2 -std=c++11 -pthread -sMEMORY64=1 -sUSE_ZLIB=1 \
      -sINVOKE_RUN=0 -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1 \
      -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=67108864 \
@@ -72,7 +76,8 @@ em++ -O2 -std=c++11 -pthread -sMEMORY64=1 -sUSE_ZLIB=1 \
      -sSTACK_SIZE=1048576 -sDEFAULT_PTHREAD_STACK_SIZE=1048576 \
      -sPTHREAD_POOL_SIZE='Math.max((navigator.hardwareConcurrency||4),4)+12' \
      -sEXPORTED_FUNCTIONS='["_fastp_run","_fastp_state","_fastp_code","_malloc","_free"]' \
-     -sEXPORTED_RUNTIME_METHODS='["ccall","cwrap","UTF8ToString","stringToUTF8","FS"]' \
+     -sEXPORTED_RUNTIME_METHODS='["ccall","cwrap","UTF8ToString","stringToUTF8","FS","WORKERFS"]' \
+     -lworkerfs.js \
      -o fastp.js src/*.cpp
 ```
 
@@ -116,7 +121,8 @@ em++ -O2 -std=c++11 -pthread -sUSE_ZLIB=1 \
      -sSTACK_SIZE=1048576 -sDEFAULT_PTHREAD_STACK_SIZE=1048576 \
      -sPTHREAD_POOL_SIZE=12 \
      -sEXPORTED_FUNCTIONS='["_fastp_run","_fastp_state","_fastp_code","_malloc","_free"]' \
-     -sEXPORTED_RUNTIME_METHODS='["ccall","cwrap","UTF8ToString","stringToUTF8","FS"]' \
+     -sEXPORTED_RUNTIME_METHODS='["ccall","cwrap","UTF8ToString","stringToUTF8","FS","WORKERFS"]' \
+     -lworkerfs.js \
      -o fastp32.js src/*.cpp
 ```
 

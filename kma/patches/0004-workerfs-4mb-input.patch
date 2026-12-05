@@ -1,0 +1,45 @@
+--- a/runinput.c
++++ b/runinput.c
+@@ -28,6 +28,13 @@
+ #include "seqparse.h"
+ #include "stdstat.h"
+ 
++#ifdef __EMSCRIPTEN__
++/* 4 MiB read buffer makes WORKERFS FileReaderSync streaming fast (~256 slices/GB) */
++#define INPUT_CHUNK (4 << 20)
++#else
++#define INPUT_CHUNK CHUNK
++#endif
++
+ void (*printFsa_ptr)(Qseqs*, Qseqs*, Qseqs*, CompDNA*, FILE*) = &printFsa;
+ void (*printFsa_pair_ptr)(Qseqs*, Qseqs*, Qseqs*, Qseqs*, Qseqs*, Qseqs*, CompDNA*, FILE*) = &printFsa_pair;
+ 
+@@ -385,7 +392,7 @@
+ 	header = setQseqs(256);
+ 	qseq = setQseqs(1024);
+ 	qual = setQseqs(1024);
+-	inputfile = setFileBuff(CHUNK);
++	inputfile = setFileBuff(INPUT_CHUNK);
+ 	phredScale = 33;
+ 	count = 0;
+ 	org_count = 0;
+@@ -481,8 +488,8 @@
+ 	header2 = setQseqs(256);
+ 	qseq2 = setQseqs(1024);
+ 	qual2 = setQseqs(1024);
+-	inputfile = setFileBuff(CHUNK);
+-	inputfile2 = setFileBuff(CHUNK);
++	inputfile = setFileBuff(INPUT_CHUNK);
++	inputfile2 = setFileBuff(INPUT_CHUNK);
+ 	phredScale = 33;
+ 	count = 0;
+ 	org_count = 0;
+@@ -626,7 +633,7 @@
+ 	header2 = setQseqs(256);
+ 	qseq2 = setQseqs(1024);
+ 	qual2 = setQseqs(1024);
+-	inputfile = setFileBuff(CHUNK);
++	inputfile = setFileBuff(INPUT_CHUNK);
+ 	phredScale = 33;
+ 	count = 0;
+ 	org_count = 0;

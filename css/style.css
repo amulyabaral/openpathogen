@@ -510,4 +510,15 @@ html.doc-body,body.doc-body{height:auto;overflow:auto}
 .res-table tr.row-partial td{color:var(--muted)}
 .gv-check{padding:8px 18px;font-size:var(--fs-sm);color:var(--muted);border-bottom:1px solid var(--rule)}
 .gv-check-warn{color:#8a6d00}
+/* ARGjacent certified genomic context & GFA neighborhood viewer */
+.rep-context{font-size:var(--fs-sm);color:var(--ink);margin-top:2px!important}
+.gv-ctx{display:flex;flex-direction:column;gap:14px}
+.gv-ctx-btns{display:flex;flex-wrap:wrap;gap:6px}
+.gv-gfa-svg{display:block;width:100%;height:auto;border:1px solid var(--rule);border-radius:var(--r);background:var(--bg)}
+.gv-ctx-legend{flex-wrap:wrap;gap:8px 16px;margin-top:-6px}
+.gv-dot{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:middle}
+.gv-ctx-sub{display:flex;flex-direction:column;gap:6px}
+.gv-ctx-h{font-size:var(--fs-xs);font-weight:500;text-transform:uppercase;letter-spacing:var(--track-caps);color:var(--muted)}
+.gv-pairs{display:flex;flex-direction:column;gap:6px;font-size:var(--fs-sm)}
+.gv-pair-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:8px 10px;border:1px solid var(--rule);border-radius:var(--r)}
 @media print{.rep-standard{display:none}}

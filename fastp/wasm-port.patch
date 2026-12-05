@@ -23,12 +23,44 @@ index bbec050..5e50bf7 100644
              break;
          // skip low complexity seq
          int diff = 0;
+diff --git a/src/fastqreader.cpp b/src/fastqreader.cpp
+index fb9babd..a234ee2 100644
+--- a/src/fastqreader.cpp
++++ b/src/fastqreader.cpp
+@@ -48,8 +48,15 @@ void FastqReader::readToBuf() {
+ void FastqReader::init(){
+ 	if (ends_with(mFilename, ".gz")){
+ 		mZipFile = gzopen(mFilename.c_str(), "r");
++		if(mZipFile == NULL) {
++			error_exit("Failed to open file: " + mFilename);
++		}
+ 		mZipped = true;
+ 		gzrewind(mZipFile);
++#ifdef __EMSCRIPTEN__
++		/* 4 MiB zlib input buffer so WORKERFS FileReaderSync streams ~256 slices/GB instead of 8 KiB syscalls */
++		gzbuffer(mZipFile, 4 << 20);
++#endif
+ 	}
+ 	else {
+ 		if(mFilename == "/dev/stdin") {
+@@ -60,6 +67,11 @@ void FastqReader::init(){
+ 		if(mFile == NULL) {
+ 			error_exit("Failed to open file: " + mFilename);
+ 		}
++#ifdef __EMSCRIPTEN__
++		if(mFile != stdin) {
++			setvbuf(mFile, NULL, _IOFBF, 4 << 20);
++		}
++#endif
+ 		mZipped = false;
+ 	}
+ 	readToBuf();
 diff --git a/src/wasm_wrapper.cpp b/src/wasm_wrapper.cpp
 new file mode 100644
-index 0000000..d06fc69
+index 0000000..82bc2b2
 --- /dev/null
 +++ b/src/wasm_wrapper.cpp
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,110 @@
 +/* wasm_wrapper.cpp — browser entry points for fastp (OpenPathogen WASM build).
 + *
 + * The JS side loads the module inside a dedicated Web Worker and calls
@@ -54,11 +86,26 @@ index 0000000..d06fc69
 +#include <string>
 +#include <vector>
 +#include <cstdlib>
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#include <emscripten/threading.h>
++#endif
 +
 +extern int main(int argc, char** argv);
 +
 +static volatile int g_state = 0;      // 0 idle, 1 running, 2 done
 +static volatile int g_exit_code = 0;  // valid once g_state == 2
++
++static void notify_done(int code) {
++  fflush(NULL);
++  g_exit_code = code;
++  g_state = 2;
++#ifdef __EMSCRIPTEN__
++  MAIN_THREAD_ASYNC_EM_ASM({
++    if (typeof Module !== 'undefined' && Module._onFastpDone) Module._onFastpDone($0);
++  }, code);
++#endif
++}
 +
 +/* Override libc exit() (static link: this definition wins). fastp calls
 + * exit(-1) on error paths; with EXIT_RUNTIME=0 the real exit() would throw,
@@ -67,9 +114,7 @@ index 0000000..d06fc69
 + * flush stdio, end the calling thread. The JS side reads the code from
 + * fastp_state(); the module stays alive so FS outputs remain readable. */
 +extern "C" void exit(int code) {
-+  fflush(NULL);
-+  g_exit_code = code;
-+  g_state = 2;
++  notify_done(code);
 +  pthread_exit(NULL);
 +}
 +
@@ -85,8 +130,7 @@ index 0000000..d06fc69
 +  fprintf(stderr, "[wasm_wrapper] entering main, argc=%zu\n", argv->vec.size() - 1);
 +  const int code = main(static_cast<int>(argv->vec.size()) - 1, argv->vec.data());
 +  delete argv;
-+  g_exit_code = code;
-+  g_state = 2;
++  notify_done(code);
 +  return NULL;
 +}
 +

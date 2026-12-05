@@ -29,7 +29,7 @@
   <meta name="twitter:image:alt" content="openpathogen: browser-based AMR and virulence gene detection. Your sequencing reads stay on your computer.">
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="favicon.png">
-  <link rel="stylesheet" href="css/style.css?v=76">
+  <link rel="stylesheet" href="css/style.css?v=77">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -85,12 +85,12 @@
       {
         "@type": "Question",
         "name": "Is my sequencing data uploaded anywhere?",
-        "acceptedAnswer": { "@type": "Answer", "text": "No. Your FASTQ files stay in your browser's memory during the run and are cleared when you close the tab. The site only downloads the app itself, the databases, and any public run you choose to fetch from ENA. The privacy section on the About page lists every network request." }
+        "acceptedAnswer": { "@type": "Answer", "text": "No. Your FASTQ files stay on your own computer during the run, and any temporary working files in the browser's private storage are cleared when you start a new run or close the tab. The site only downloads the app itself, the databases, and any public run you choose to fetch from ENA. The privacy section on the About page lists every network request." }
       },
       {
         "@type": "Question",
         "name": "Which inputs are supported?",
-        "acceptedAnswer": { "@type": "Answer", "text": "You can use plain or gzipped FASTQ files from Illumina (paired-end or single-end) or Oxford Nanopore, up to 1 GB per file. You can also fetch any public run using its SRA or ENA accession number." }
+        "acceptedAnswer": { "@type": "Answer", "text": "You can drop or choose local plain or gzipped FASTQ files from Illumina (paired-end or single-end) or Oxford Nanopore — including multi-GB isolates and large metagenomes, which stream directly from disk. You can also fetch any public run using its SRA or ENA accession number (up to 1 GB per file)." }
       },
       {
         "@type": "Question",
@@ -329,6 +329,20 @@
         </div>
       </div>
 
+      <div class="row row-top" id="context-row">
+        <span class="label" id="context-label">Genomic context</span>
+        <div class="opt-group db-group">
+          <div class="db-list" role="group" aria-labelledby="context-label">
+            <label class="db-check" id="context-check">
+              <input type="checkbox" id="opt-context" checked>
+              <span class="db-text"><span class="db-name">ARGjacent 0.6.0</span><span class="db-desc">certified ±10 kb flanks, two-sided pairs &amp; GFA graph</span></span>
+              <span class="db-size" id="context-size">paired-end</span>
+            </label>
+          </div>
+          <p class="opt-note" id="context-note">Reconstructs flanking DNA around detected genes without assembly, streaming multi-GB metagenomes directly from disk.</p>
+        </div>
+      </div>
+
       <div id="kma-options">
       <div class="row slider-row">
         <label class="label" for="slider-id" title="Identical bases over the aligned part of the gene">Min identity</label>
@@ -426,7 +440,7 @@
 </div>
 
 <script src="js/vendor/fflate.min.js"></script>
-  <script type="module" src="js/app.js?v=69"></script>
+  <script type="module" src="js/app.js?v=71"></script>
 
 </body>
 </html>

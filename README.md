@@ -54,11 +54,11 @@ You can download all gene hits and PointFinder mutations in the standard [PHA4GE
 
 ### Is my sequencing data uploaded anywhere?
 
-No. Your FASTQ files stay in your browser's memory during the run and are cleared when you close the tab. The app only downloads the site itself, the databases, and any public run you ask to fetch from ENA. The [privacy section](https://openpathogen.org/about.html#privacy) on the About page lists every network request the site makes, so you can verify it in your browser's network inspector.
+No. Your FASTQ files stay on your own computer during the run, and any temporary working files in the browser's private storage are cleared when you start a new run or close the tab. The app only downloads the site itself, the databases, and any public run you ask to fetch from ENA. The [privacy section](https://openpathogen.org/about.html#privacy) on the About page lists every network request the site makes, so you can verify it in your browser's network inspector.
 
 ### Which inputs are supported?
 
-You can use plain or gzipped FASTQ files from Illumina (paired-end or single-end) or Oxford Nanopore, up to 1 GB per file. You can also fetch any public run using its SRA or ENA accession number (SRR, ERR, or DRR).
+You can drop or choose local plain or gzipped FASTQ files from Illumina (paired-end or single-end) or Oxford Nanopore — including multi-GB isolates and large metagenomes, which stream directly from disk without staging raw reads into browser memory. You can also fetch any public run using its SRA or ENA accession number (SRR, ERR, or DRR, up to 1 GB per file).
 
 ### Is there an example I can try?
 

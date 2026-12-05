@@ -65,12 +65,12 @@ export async function loadHostIndex(onProgress, log) {
 // Remove human reads from one FASTQ or a pair. names are the output file
 // names. Resolves { reads: [File…], stats: {readsIn, readsOut, basesIn,
 // basesOut}, info, seconds }. onProgress(done, total) counts input bytes.
-export async function removeHumanReads(files, { names, onProgress, log } = {}) {
+export async function removeHumanReads(files, { names, tmpRunId = null, onProgress, log } = {}) {
   const { data } = await loadHostIndex(null, log);
   return new Promise((resolve, reject) => {
     let worker;
     try {
-      worker = new Worker(new URL('./deacon-runner.worker.js?v=0.18.0', import.meta.url), { type: 'module' });
+      worker = new Worker(new URL('./deacon-runner.worker.js?v=0.18.1', import.meta.url), { type: 'module' });
     } catch (e) {
       reject(new Error('Could not start the Deacon worker: ' + (e.message || e)));
       return;
@@ -91,6 +91,6 @@ export async function removeHumanReads(files, { names, onProgress, log } = {}) {
       worker.terminate();
       reject(new Error(e.message || 'Deacon worker crashed'));
     };
-    worker.postMessage({ type: 'run', index: data, files, names, ...HOST_THRESHOLDS }, [data.buffer]);
+    worker.postMessage({ type: 'run', index: data, files, names, tmpRunId, ...HOST_THRESHOLDS }, [data.buffer]);
   });
 }

@@ -201,8 +201,8 @@ export async function runAnalysis(files, dbKey, config = {}) {
 
   // Plan the MEMFS layout the run worker will create + populate.
   const runDir = '/work/run';
-  const inputDir = runDir + '/input';
-  const mkdirs = ['/tmp', '/work', runDir, inputDir];
+  const inputDir = '/mnt/input';
+  const mkdirs = ['/tmp', '/work', runDir, '/mnt'];
   // Index files write to /work/<prefix><ext>. FS.mkdir is not recursive, so
   // create every ancestor directory of the prefix in order.
   {
@@ -220,15 +220,14 @@ export async function runAnalysis(files, dbKey, config = {}) {
     transfer.push(data.buffer);
   }
 
-  // Input FASTQs are passed as File objects (cheap structured clone) and streamed
-  // into preallocated MEMFS files inside the worker, so a large sample is never
-  // read into a full main-thread buffer and avoids MEMFS grow-and-copy spikes.
+  // Input FASTQs are passed as File objects (cheap structured clone) and mounted
+  // zero-copy via WORKERFS inside the worker (0 bytes of FASTQ in WASM RAM).
   const inputEntries = buildSafeInputEntries(files);
   const inputFiles = [];
   const inputPaths = [];
   for (const entry of inputEntries) {
     const path = inputDir + '/' + entry.safeName;
-    inputFiles.push({ path, file: entry.file });
+    inputFiles.push({ name: entry.safeName, path, file: entry.file });
     inputPaths.push(path);
     log(`Queued ${entry.originalName || entry.safeName} (${formatBytes(entry.file.size)})`, 'info');
   }
@@ -263,7 +262,7 @@ export async function runAnalysis(files, dbKey, config = {}) {
   log(`KMA alignment in progress (${threads} thread${threads === 1 ? '' : 's'})...`, 'progress');
 
   const t0 = performance.now();
-  const result = await runInWorker({ mkdirs, writes, inputFiles, args: argsStr, outputs, engine: kmaEngine, threads }, transfer);
+  const result = await runInWorker({ mkdirs, writes, inputDir, inputFiles, args: argsStr, outputs, engine: kmaEngine, threads }, transfer);
   const elapsed = ((performance.now() - t0) / 1000).toFixed(2);
 
   if (result.exitCode === 0) {
@@ -293,7 +292,7 @@ function runInWorker(job, transfer) {
   return new Promise((resolve, reject) => {
     let worker;
     try {
-      worker = new Worker(new URL('./kma-runner.worker.js?v=wasm32a', import.meta.url));
+      worker = new Worker(new URL(`./kma-runner.worker.js?v=wasm32b&engine=${job.engine || ENGINE}`, import.meta.url));
     } catch (e) {
       reject(new Error('Failed to start KMA worker: ' + (e.message || e)));
       return;

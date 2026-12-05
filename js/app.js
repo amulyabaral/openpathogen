@@ -18,6 +18,10 @@ import {
   pointfinderSpecies, loadPointFinderManifest, loadCatalogue, pointfinderDatabase, POINTFINDER_COVERS,
   POINTFINDER_SPECIES_NAMES, pointfinderTsv, pointfinderPositionsTsv, POINT_CALL, listedAt,
 } from './pointfinder.js';
+import {
+  lookupGeneContext, runArgjacentForResults, extractTargetGenesFromResults, ARGJACENT_VERSION,
+} from './argjacent.js';
+import { sweepStaleTmpRuns, acquireTmpRun, acquireWakeLock } from './opfs-tmp.js';
 
 // This build, for the hAMRonization analysis_software_version: the ?v= of
 // app.js in index.html, bumped with every deploy.
@@ -38,11 +42,23 @@ const state = {
   dbCached: new Set(), // indexes already in the IndexedDB cache
   removeHost: false,   // remove human reads (Deacon) before the databases
   hostCached: false,   // the human index is in the IndexedDB cache
+  runContext: true,    // reconstruct certified flanking DNA + GFA with ARGjacent (paired-end)
 };
 
 // The results on screen: files for the ZIP, the report (for species
 // changes), and the sample name for the printed report's title.
 let current = null;
+let activeTmpRun = null;
+
+function releaseActiveTmpRun() {
+  const prev = activeTmpRun;
+  activeTmpRun = null;
+  if (prev) prev.release().catch(() => {});
+}
+
+window.addEventListener('pagehide', () => {
+  releaseActiveTmpRun();
+});
 
 const term = {
   el: null,
@@ -122,6 +138,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   try {
+    sweepStaleTmpRuns().catch(() => {});
     await Promise.all([initWasm(), loadPhenotypesDB()]);
     state.wasmReady = true;
     updateRunButton();
@@ -179,7 +196,30 @@ function setupRunOptions() {
   }
   setupDbSelect();
   setupHostOption();
+  setupContextOption();
   refreshFastpPanel();
+}
+
+function setupContextOption() {
+  const cb = document.getElementById('opt-context');
+  if (!cb) return;
+  cb.checked = state.runContext;
+  cb.addEventListener('change', () => {
+    state.runContext = cb.checked;
+    renderContextUi();
+  });
+  renderContextUi();
+}
+
+function renderContextUi() {
+  const row = document.getElementById('context-check');
+  const cb = document.getElementById('opt-context');
+  const sizeEl = document.getElementById('context-size');
+  if (!row || !cb) return;
+  const paired = state.readType === 'paired';
+  cb.disabled = !paired;
+  row.classList.toggle('db-waiting', !paired);
+  if (sizeEl) sizeEl.textContent = paired ? 'paired-end' : 'needs paired-end';
 }
 
 // ── fastp settings panel ──
@@ -329,6 +369,7 @@ function applyReadType() {
   });
   renderFiles();
   refreshFastpPanel();
+  renderContextUi();
   updateRunButton();
 }
 
@@ -487,6 +528,7 @@ function forgetRunRecord() {
 
 // Back to step 1: no files, and nothing left over from a fetched run.
 function clearReads() {
+  releaseActiveTmpRun();
   state.files.r1 = null;
   state.files.r2 = null;
   forgetRunRecord();
@@ -1131,7 +1173,11 @@ async function doRun() {
   const files = [state.files.r1];
   if (state.readType === 'paired' && state.files.r2) files.push(state.files.r2);
 
+  releaseActiveTmpRun();
+  let wakeLock = null;
+
   try {
+    [activeTmpRun, wakeLock] = await Promise.all([acquireTmpRun(), acquireWakeLock()]);
     const statusText = document.querySelector('#run-status .run-status-text');
     let stepPrefix = '';
     const onStep = (i, n, text) => {
@@ -1159,15 +1205,17 @@ async function doRun() {
       await Promise.all(pending.map(p => p.promise));
     }
     const inputNames = files.map(f => f.name);
+    const runContext = state.readType === 'paired' && state.runContext;
     const result = await runComprehensive(files, state.readType, {
-      onStep, runQc, removeHost, dbKeys: selectedDbs(), thresholds, fastpOptions, species: state.species,
+      onStep, runQc, removeHost, runContext, dbKeys: selectedDbs(), thresholds, fastpOptions, species: state.species,
       sampleName: sampleNameOf(inputNames),
+      tmpRunId: activeTmpRun?.id || null,
       log: (msg, level) => term.push(msg, level),
       // Progress within a step shows in the status line only, not the log.
       onProgress: (text) => { if (statusText) statusText.textContent = stepPrefix + text; },
     });
     renderComprehensive(result, {
-      runQc, removeHost, thresholds, readType: state.readType, inputNames,
+      runQc, removeHost, runContext, thresholds, readType: state.readType, inputNames,
       pointRun: { selected: selectedDbs().includes('pointfinder'), species: state.species },
     });
     document.getElementById('workspace').classList.add('show-results');
@@ -1176,6 +1224,7 @@ async function doRun() {
     term.push('Error: ' + err.message, 'error');
     expandLogs();
   } finally {
+    try { await wakeLock?.release(); } catch (_) {}
     state.running = false;
     setRunning(false);
     updateRunButton();
@@ -1193,7 +1242,7 @@ function sampleNameOf(names) {
 // Results page: the report first, then one collapsible gene table per
 // database, the fastp card and the Deacon card. The toolbar prints the page,
 // downloads the hAMRonized TSV, or downloads the raw output as a ZIP.
-function renderComprehensive({ qc, qcHtml, qcReads, host, results }, { runQc, removeHost, thresholds, readType, inputNames, pointRun }) {
+function renderComprehensive({ qc, qcHtml, qcReads, host, context, analysisFiles, results }, { runQc, removeHost, runContext, thresholds, readType, inputNames, pointRun }) {
   const area = document.getElementById('results');
   const metrics = summariseQc(qc);
   const verdict = qcVerdict(metrics);
@@ -1292,6 +1341,12 @@ function renderComprehensive({ qc, qcHtml, qcReads, host, results }, { runQc, re
       </div>
     </details>`;
   }
+  if (readType === 'paired') {
+    const canOfferOnDemand = !context && extractTargetGenesFromResults(results, thresholds).targets.length > 0;
+    if (runContext || context || canOfferOnDemand) {
+      html += `<div id="argj-card-slot">${renderArgjacentCard(context, canOfferOnDemand)}</div>`;
+    }
+  }
   html += '</div>';
 
   // ── ZIP contents: raw output (the clean reads, which can be hundreds of
@@ -1307,6 +1362,7 @@ function renderComprehensive({ qc, qcHtml, qcReads, host, results }, { runQc, re
   if (deaconSummary) {
     dlFiles['deacon_summary.json'] = { data: JSON.stringify(deaconSummary, null, 2) + '\n', binary: false };
   }
+  attachContextToDownloads(dlFiles, context);
   for (const r of results) {
     for (const [ext, info] of Object.entries(r.files || {})) {
       dlFiles[`${r.database}${ext}`] = info;
@@ -1324,7 +1380,9 @@ function renderComprehensive({ qc, qcHtml, qcReads, host, results }, { runQc, re
   dlFiles['hamronized_report.json'] = { data: hamronizedJson(hamronized), binary: false };
 
   area.innerHTML = html;
-  current = { dlFiles, sampleName, report: null, hamronizedTsv: hamronizedTsvText };
+  current = { dlFiles, sampleName, report: null, hamronizedTsv: hamronizedTsvText, context: context || null, analysisFiles, results, thresholds };
+
+  bindArgjacentCard(area);
 
   // Deacon card: the reads without human reads, and the run summary.
   area.querySelector('.ev-host .qc-dl')?.addEventListener('click', (e) => {
@@ -1365,12 +1423,13 @@ function renderComprehensive({ qc, qcHtml, qcReads, host, results }, { runQc, re
     if (r?.database === 'pointfinder') { openPointGene(r, template); return; }
     const gene = r ? geneOf(r, thresholds, template) : null;
     const row = gene?.row || (r?.resTable ? parseResFile(r.resTable).rows.find(x => x.Template === template) : null);
-    if (row) openGeneViewer(row, r, gene);
+    if (row) openGeneViewer(row, r, gene, null, lookupGeneContext(current?.context, r.database, row.Template));
   };
   current.report = mountReport(area.querySelector('#report'), {
     results, readType, inputNames, sampleName, thresholds,
     qc: runQc ? { tone: verdict.tone, text: verdict.text } : null,
     host: removeHost ? { stats: host?.stats || null, error: host?.error || null } : null,
+    context: context || null,
     species: state.species,
     pointRun,
     onSpeciesChange: (text) => setSpecies(text, false),
@@ -1500,8 +1559,128 @@ function bindGeneViewer(area, result, thresholds) {
       // Don't hijack a text selection drag.
       if (window.getSelection && String(window.getSelection()).length) return;
       const gene = geneOf(result, thresholds, tr.dataset.template);
-      if (gene) openGeneViewer(gene.row, result, gene);
+      if (gene) openGeneViewer(gene.row, result, gene, null, lookupGeneContext(current?.context, result.database, gene.row.Template));
     });
+  });
+}
+
+function attachContextToDownloads(dlFiles, context) {
+  for (const k of ['argjacent_summary.tsv', 'argjacent_contexts.tsv', 'argjacent_flanks.fa', 'argjacent_pairs.tsv', 'argjacent_flanks.json', 'argjacent.gfa']) {
+    delete dlFiles[k];
+  }
+  if (!context || context.skipped || context.error) return;
+  if (context.summaryTsv) dlFiles['argjacent_summary.tsv'] = { data: context.summaryTsv, binary: false };
+  if (context.contextsTsv) dlFiles['argjacent_contexts.tsv'] = { data: context.contextsTsv, binary: false };
+  if (context.flanksFa) dlFiles['argjacent_flanks.fa'] = { data: context.flanksFa, binary: false };
+  if (context.pairsTsv) dlFiles['argjacent_pairs.tsv'] = { data: context.pairsTsv, binary: false };
+  if (context.flanksJson) dlFiles['argjacent_flanks.json'] = { data: context.flanksJson, binary: false };
+  if (context.gfaText) dlFiles['argjacent.gfa'] = { data: context.gfaText, binary: false };
+}
+
+function renderArgjacentCard(context, offerOnDemand = false) {
+  if (!context && offerOnDemand) {
+    return `
+    <details class="ev ev-qc ev-argj" open>
+      <summary><span class="ev-name">Genomic context · ARGjacent ${esc(ARGJACENT_VERSION)}</span><span class="ev-meta">not run</span></summary>
+      <div class="ev-body">
+        <p class="opt-note">Reconstruct certified ±10 kb flanking DNA, co-localized gene links, two-sided pairs, and a GFA v1.0 neighborhood graph around the called genes directly from these paired-end reads.</p>
+        <div class="qc-dl">
+          <button class="btn" type="button" data-argj-run>Reconstruct genomic context (ARGjacent)</button>
+        </div>
+      </div>
+    </details>`;
+  }
+  if (!context) return '';
+  if (context.error) {
+    return `
+    <details class="ev ev-qc ev-argj" open>
+      <summary><span class="ev-name">Genomic context · ARGjacent ${esc(ARGJACENT_VERSION)}</span><span class="ev-meta ev-failed">failed</span></summary>
+      <div class="ev-body"><p class="qc-verdict qc-warn">Genomic context reconstruction failed (${esc(context.error)}). Gene calls are unaffected.</p></div>
+    </details>`;
+  }
+  if (context.skipped) {
+    return `
+    <details class="ev ev-qc ev-argj">
+      <summary><span class="ev-name">Genomic context · ARGjacent ${esc(ARGJACENT_VERSION)}</span><span class="ev-meta">no called genes</span></summary>
+      <div class="ev-body"><p class="opt-note">No called resistance or virulence genes were detected to reconstruct flanking context around.</p></div>
+    </details>`;
+  }
+  const nGenes = context.targets?.length || 0;
+  const meta = `${fmtCount(context.nContexts || 0)} context${context.nContexts === 1 ? '' : 's'} · ${fmtCount(context.nCertain1kb || 0)} ≥1 kb certified`;
+  return `
+    <details class="ev ev-qc ev-argj">
+      <summary><span class="ev-name">Genomic context · ARGjacent ${esc(ARGJACENT_VERSION)}</span><span class="ev-meta">${esc(meta)}</span></summary>
+      <div class="ev-body">
+        <div class="qc-grid">
+          <div class="qc-cell"><span class="qc-val">${fmtCount(nGenes)}</span><span class="qc-key">genes extended</span></div>
+          <div class="qc-cell"><span class="qc-val">${fmtCount(context.nContexts || 0)}</span><span class="qc-key">flanking contexts</span></div>
+          <div class="qc-cell"><span class="qc-val">${fmtCount(context.nCertain1kb || 0)}</span><span class="qc-key">certified ≥1 kb</span></div>
+          <div class="qc-cell"><span class="qc-val">${fmtCount(context.nPairs || 0)}</span><span class="qc-key">two-sided pairs</span></div>
+        </div>
+        <div class="qc-dl">
+          <span class="qc-dl-label">ARGjacent output</span>
+          <button class="qc-dl-btn" type="button" data-argj-dl="gfa">argjacent.gfa ↓</button>
+          <button class="qc-dl-btn" type="button" data-argj-dl="summary">summary.tsv ↓</button>
+          <button class="qc-dl-btn" type="button" data-argj-dl="contexts">contexts.tsv ↓</button>
+          <button class="qc-dl-btn" type="button" data-argj-dl="pairs">pairs.tsv ↓</button>
+          <button class="qc-dl-btn" type="button" data-argj-dl="flanks">flanks.fa ↓</button>
+          <button class="qc-dl-btn" type="button" data-argj-dl="json">flanks.json ↓</button>
+        </div>
+        <p class="opt-note">Click any detected gene above and open its <b>Context (GFA)</b> tab to explore the compacted neighborhood graph in your browser, or load <code>argjacent.gfa</code> into Bandage.</p>
+      </div>
+    </details>`;
+}
+
+function bindArgjacentCard(area) {
+  const slot = area.querySelector('#argj-card-slot');
+  if (!slot) return;
+  slot.addEventListener('click', async (e) => {
+    const dlBtn = e.target.closest('[data-argj-dl]');
+    if (dlBtn && current?.context) {
+      const c = current.context;
+      const map = {
+        gfa: [c.gfaText, `${current.sampleName}_argjacent.gfa`, 'text/plain'],
+        summary: [c.summaryTsv, `${current.sampleName}_argjacent_summary.tsv`, 'text/tab-separated-values'],
+        contexts: [c.contextsTsv, `${current.sampleName}_argjacent_contexts.tsv`, 'text/tab-separated-values'],
+        pairs: [c.pairsTsv, `${current.sampleName}_argjacent_pairs.tsv`, 'text/tab-separated-values'],
+        flanks: [c.flanksFa, `${current.sampleName}_argjacent_flanks.fa`, 'text/plain'],
+        json: [c.flanksJson, `${current.sampleName}_argjacent_flanks.json`, 'application/json'],
+      };
+      const item = map[dlBtn.dataset.argjDl];
+      if (item && item[0] != null) download(new Blob([item[0]], { type: item[2] }), item[1]);
+      return;
+    }
+    const runBtn = e.target.closest('[data-argj-run]');
+    if (runBtn && current && !state.running) {
+      const files = current.analysisFiles?.length === 2 ? current.analysisFiles : [state.files.r1, state.files.r2];
+      if (!files[0] || !files[1]) return;
+      runBtn.disabled = true;
+      runBtn.innerHTML = '<span class="spinner"></span>Running ARGjacent…';
+      let wakeLock = null;
+      try {
+        if (!activeTmpRun) activeTmpRun = await acquireTmpRun();
+        wakeLock = await acquireWakeLock();
+        const ctx = await runArgjacentForResults(files, current.results, current.thresholds, {
+          sampleName: current.sampleName,
+          tmpRunId: activeTmpRun?.id || null,
+          onProgress: (txt) => { runBtn.innerHTML = `<span class="spinner"></span>${esc(txt)}`; },
+          log: (msg, level) => term.push(msg, level),
+        });
+        current.context = ctx;
+        attachContextToDownloads(current.dlFiles, ctx);
+        current.report?.setContext?.(ctx);
+        slot.innerHTML = renderArgjacentCard(ctx, false);
+      } catch (err) {
+        const failed = { error: err.message };
+        current.context = failed;
+        current.report?.setContext?.(failed);
+        slot.innerHTML = renderArgjacentCard(failed, false);
+        term.push('ARGjacent error: ' + err.message, 'error');
+        expandLogs();
+      } finally {
+        try { await wakeLock?.release(); } catch (_) {}
+      }
+    }
   });
 }
 

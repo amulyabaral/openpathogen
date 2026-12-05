@@ -3,21 +3,43 @@
  * worker so it can importScripts() the Emscripten glue, like the KMA runner.
  *
  * Job: { type: 'run', files: [File, File?], paired: bool, nanopore: bool,
- *        options?: object, engine?: 'wasm64' | 'wasm32', threads?: number }
+ *        options?: object, engine?: 'wasm64' | 'wasm32', threads?: number,
+ *        tmpRunId?: string }
  * Posts:
  *   { type:'log', text }                     progress lines
  *   { type:'done', report, reads:[File...], html, paired }  on success
  *   { type:'error', message }                on failure
  *
- * In Nanopore mode, fastp runs stats-only (no --out1, no trimming, no
- * filtering, no duplication bitmap) using up to 4 threads (deterministic
- * when no output FASTQ is written), avoiding redundant re-compression of
- * huge long-read files and saving >2 GB peak memory.
+ * Streaming metagenome pipeline:
+ *   - Input FASTQs mount zero-copy via WORKERFS (4 MiB gzbuffer chunks; 0 bytes
+ *     of raw FASTQ staged in WASM RAM).
+ *   - Filtered output FASTQs stream straight to OPFS FileSystemSyncAccessHandles
+ *     and return disk-backed File objects (0 bytes held in WASM or JS RAM).
+ *   - In Nanopore mode, fastp runs stats-only (no --out1, no trimming, no
+ *     filtering, no duplication bitmap) using up to 4 threads.
  */
 
-// ?v= busts caches when the build changes (old glue + new wasm must not mix)
-const FASTP_BUILD = 'wasm32a';
+const FASTP_BUILD = 'wasm32c';
 const FASTP_DIR_URL = new URL('../fastp/', self.location.href).href;
+
+// Emscripten 7+ spawns pthread pool workers at self.location.href with
+// self.name === 'em-pthread'; route them directly to the matching WASM glue.
+if (self.name === 'em-pthread') {
+  const p = new URLSearchParams(self.location.search).get('engine');
+  const mem64 = (() => {
+    try {
+      const m = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 5, 3, 1, 4, 1]);
+      return WebAssembly.validate(m) && !!new WebAssembly.Memory({ address: 'i64', initial: 1n, maximum: 1n });
+    } catch (_) { return false; }
+  })();
+  const eng = p === 'wasm32' || p === 'wasm64' ? p : (mem64 ? 'wasm64' : 'wasm32');
+  importScripts(FASTP_DIR_URL + (eng === 'wasm32' ? 'fastp32.js' : 'fastp.js') + '?v=' + FASTP_BUILD);
+} else {
+
+const WORKER_IO_URL = new URL('./worker-io.js?v=' + FASTP_BUILD, self.location.href).href;
+
+importScripts(WORKER_IO_URL);
+const WIO = self.WorkerIO;
 
 const post = (msg) => self.postMessage(msg);
 
@@ -69,32 +91,6 @@ function loadModule(engine) {
   return modulePromise;
 }
 
-// Detect gzip by magic bytes (1f 8b), not just file extension, because fastp
-// only gz-opens paths ending in .gz.
-async function isGzip(file) {
-  const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
-  return head.length >= 2 && head[0] === 0x1f && head[1] === 0x8b;
-}
-
-// Stream a File into MEMFS with preallocation (same rationale as the KMA
-// runner: avoids the grow-and-copy memory spike on big inputs).
-async function writeFileStreamed(FS, path, file) {
-  const stream = FS.open(path, 'w');
-  try {
-    if (file.size > 0) FS.ftruncate(stream.fd, file.size);
-    const reader = file.stream().getReader();
-    let position = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      FS.write(stream, value, 0, value.length, position);
-      position += value.length;
-    }
-  } finally {
-    FS.close(stream);
-  }
-}
-
 // Adapter sequences: 5–100 IUPAC bases. Returns the cleaned sequence, null
 // for blank, or undefined when invalid (caller warns and falls back to auto).
 const IUPAC_ADAPTER_RE = /^[ACGTURYSWKMBDHVN]{5,100}$/;
@@ -136,7 +132,7 @@ function buildArgs(inNames, outNames, options, { paired, nanopore, threads }) {
     '--json', '/out/report.json', '--html', '/out/report.html',
     // Single-threaded on purpose when writing filtered FASTQs: with >1
     // consumer thread fastp's output read order is nondeterministic, and
-    // proxied MEMFS writes serialise on the runtime thread anyway.
+    // proxied FS writes serialise on the runtime thread anyway.
     '--thread', '1');
 
   // ── Adapter trimming ──
@@ -187,27 +183,45 @@ function buildArgs(inNames, outNames, options, { paired, nanopore, threads }) {
   return args;
 }
 
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-
 // Run fastp via the wasm_wrapper entry point: fastp_run spawns a pthread that
-// runs fastp's native threaded pipeline; the runtime thread must stay in this
-// event loop to service Emscripten's proxied FS calls, so completion is
-// observed by polling the wrapper's state machine.
-async function runFastp(Module, args) {
-  Module.ccall('fastp_run', 'number', ['string'], [args.join(' ')]);
-  for (;;) {
-    await sleep(25);
-    const state = (() => {
-      try { return Module.ccall('fastp_state', 'number'); } catch (_) { return 2; }
-    })();
-    if (state !== 2) continue;
-    return Module.ccall('fastp_code', 'number');
-  }
+// runs fastp's native threaded pipeline while this worker's JS event loop stays
+// free to service WORKERFS reads and OPFS writes. Completion is signalled
+// immediately via MAIN_THREAD_ASYNC_EM_ASM (_onFastpDone), with a light fallback
+// state poll so background-tab timer throttling never stalls completion.
+function runFastp(Module, args) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timer = null;
+    const finish = (code) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearInterval(timer);
+      Module._onFastpDone = null;
+      resolve(code);
+    };
+    Module._onFastpDone = (code) => finish(code);
+    const rc = Module.ccall('fastp_run', 'number', ['string'], [args.join(' ')]);
+    if (rc !== 0) {
+      settled = true;
+      Module._onFastpDone = null;
+      reject(new Error(`fastp_run failed to start (code ${rc})`));
+      return;
+    }
+    timer = setInterval(() => {
+      try {
+        if (Module.ccall('fastp_state', 'number') === 2) {
+          finish(Module.ccall('fastp_code', 'number'));
+        }
+      } catch (_) {}
+    }, 200);
+  });
 }
 
 self.onmessage = async (e) => {
   const job = e.data;
   if (!job || job.type !== 'run') return;
+  let stagedIn = null;
+  let opfsOut = null;
   try {
     const Module = await loadModule(job.engine);
     const FS = Module.FS;
@@ -217,19 +231,26 @@ self.onmessage = async (e) => {
 
     const paired = !!job.paired && job.files.length === 2;
     const nanopore = !!job.nanopore;
-    const gzFlags = await Promise.all(job.files.map(isGzip));
-    const inNames = [];
-    for (let i = 0; i < job.files.length; i++) {
-      const staged = `/in/r${i + 1}.fastq${gzFlags[i] ? '.gz' : ''}`;
-      inNames.push(staged);
-      await writeFileStreamed(FS, staged, job.files[i]);
-    }
-    // .gz names → fastp writes gzipped outputs, keeping full-sample output
-    // memory manageable in MEMFS (unused in Nanopore stats-only mode).
-    const outNames = paired ? ['/out/filtered_1.fastq.gz', '/out/filtered_2.fastq.gz']
-                            : ['/out/filtered.fastq.gz'];
+    const gzFlags = await Promise.all(job.files.map(WIO.isGzipBlob));
 
-    const args = buildArgs(inNames, outNames, job.options, { paired, nanopore, threads: job.threads });
+    // Mount input FASTQs zero-copy via WORKERFS (fastp only gzopens paths ending in .gz).
+    const inEntries = job.files.map((file, i) => ({
+      name: `r${i + 1}.fastq${gzFlags[i] ? '.gz' : ''}`,
+      file,
+    }));
+    stagedIn = await WIO.stageInputFiles(Module, inEntries, '/in');
+
+    const outBaseNames = paired
+      ? ['filtered_1.fastq.gz', 'filtered_2.fastq.gz']
+      : ['filtered.fastq.gz'];
+
+    // Stream filtered output FASTQs straight to OPFS on disk (unused in Nanopore stats-only mode).
+    opfsOut = nanopore
+      ? null
+      : await WIO.mountOpfsPreopened(Module, job.tmpRunId, outBaseNames, '/opfs');
+    const outPaths = nanopore ? [] : outBaseNames.map(n => opfsOut.pathOf(n));
+
+    const args = buildArgs(stagedIn.paths, outPaths, job.options, { paired, nanopore, threads: job.threads });
 
     post({ type: 'log', text: `$ fastp ${args.join(' ')}` });
     const exitCode = await runFastp(Module, args);
@@ -239,14 +260,10 @@ self.onmessage = async (e) => {
     const report = JSON.parse(reportRaw);
 
     const reads = [];
-    if (!nanopore) {
-      for (const name of outNames) {
-        let data;
-        try {
-          data = FS.readFile('/out/' + name.split('/').pop());
-        } catch (_) { continue; }
-        if (!data || !data.length) continue;
-        reads.push(new File([data], name.split('/').pop(), { type: 'application/gzip' }));
+    if (!nanopore && opfsOut) {
+      for (const name of outBaseNames) {
+        const file = await opfsOut.takeFile(name, 'application/gzip');
+        if (file) reads.push(file);
       }
     }
 
@@ -255,8 +272,15 @@ self.onmessage = async (e) => {
       html = FS.readFile('/out/report.html', { encoding: 'utf8' });
     } catch (_) { /* optional */ }
 
+    try { stagedIn?.cleanup(); stagedIn = null; } catch (_) {}
+    try { await opfsOut?.cleanup(); opfsOut = null; } catch (_) {}
+
     post({ type: 'done', report, reads, html, paired });
   } catch (err) {
+    try { stagedIn?.cleanup(); } catch (_) {}
+    try { await opfsOut?.cleanup(); } catch (_) {}
     post({ type: 'error', message: (err && err.message) || String(err) });
   }
 };
+
+} // end non-pthread runner worker

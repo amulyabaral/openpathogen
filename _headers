@@ -15,5 +15,7 @@
   Cache-Control: no-cache
 /deacon/*
   Cache-Control: no-cache
+/argjacent/*
+  Cache-Control: no-cache
 /sw.js
   Cache-Control: no-cache

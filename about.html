@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#ffffff">
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="favicon.png">
-  <link rel="stylesheet" href="css/style.css?v=76">
+  <link rel="stylesheet" href="css/style.css?v=77">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="openpathogen">
   <meta property="og:title" content="About openpathogen: how in-browser AMR detection works">
@@ -72,7 +72,7 @@
       <p>Nothing you load leaves your computer. A website still makes a few network requests, of course. Here is the full list, so you can check it against the source code or your browser's network inspector.</p>
       <dl class="defs">
         <dt>Your sequencing files (FASTQ)</dt>
-        <dd>Never uploaded and never saved to disk. Files are loaded into browser memory, processed with WebAssembly, and cleared when you close the tab. There are no cookies and no user accounts.</dd>
+        <dd>Never uploaded anywhere. Local files stream directly from your computer into WebAssembly, and any temporary intermediate files written to the browser's private storage (OPFS) during trimming, host removal, or multi-part context walks are automatically deleted when you start another run or close the tab. There are no cookies and no user accounts.</dd>
         <dt>Page views (Cloudflare, the host)</dt>
         <dd>The site is hosted on Cloudflare, which sees page requests and your IP address like any web host. Cloudflare may add scripts under <code>/cdn-cgi/</code> for bot protection and its Web Analytics beacon from <code>cloudflareinsights.com</code> when enabled. Neither uses cookies or cross-site tracking, and there is no other analytics or tracking code in the app. The site also sends a Content-Security-Policy header that limits outgoing connections to this site, Zenodo, EMBL-EBI, and the Cloudflare beacon. You can inspect this header in your browser or check <code>_headers</code> in the source code.</dd>
         <dt>Databases, CABBAGE data, and tools (this site or Zenodo)</dt>
@@ -86,7 +86,7 @@
     <section id="getting-started">
       <h2>Getting started</h2>
       <ol class="steps">
-        <li>Add your sequencing reads (<code>.fastq</code> or <code>.fastq.gz</code>, up to 1 GB per file) by dropping them on the page or using the file picker. For paired-end reads, you can select both files together and openpathogen matches R1 and R2 by filename. The read type is detected automatically (paired-end for two files, or Nanopore vs. single-end based on read length), and you can change it if needed. You can also click <strong>Try an example (MRSA)</strong> to load <em>S. aureus</em> USA300_TCH1516 (<a href="https://www.ebi.ac.uk/ena/browser/view/SRR10341524" target="_blank" rel="noopener">SRR10341524</a>, 48 MB), or fetch any public run by its SRA/ENA accession (SRR, ERR, or DRR) with <strong>Fetch reads</strong>. For public runs, the species and read type are filled in from ENA, and any third unpaired file is skipped.</li>
+        <li>Add your sequencing reads (<code>.fastq</code> or <code>.fastq.gz</code> — including multi-GB isolates and large metagenomes, which stream directly from disk) by dropping them on the page or using the file picker. For paired-end reads, you can select both files together and openpathogen matches R1 and R2 by filename. The read type is detected automatically (paired-end for two files, or Nanopore vs. single-end based on read length), and you can change it if needed. You can also click <strong>Try an example (MRSA)</strong> to load <em>S. aureus</em> USA300_TCH1516 (<a href="https://www.ebi.ac.uk/ena/browser/view/SRR10341524" target="_blank" rel="noopener">SRR10341524</a>, 48 MB), or fetch any public run by its SRA/ENA accession (SRR, ERR, or DRR, up to 1 GB per file) with <strong>Fetch reads</strong>. For public runs, the species and read type are filled in from ENA, and any third unpaired file is skipped.</li>
         <li>Choose the databases you want to screen against. ResFinder and PointFinder are checked by default, and you can run any combination of ResFinder, CARD, and VFDB at once. Turn on fastp if you want adapter trimming and quality filtering (you can open its settings to adjust the defaults). If your sample contains human DNA, such as a swab or clinical metagenome, check <strong>Remove human reads</strong>.</li>
         <li>Enter the species if you know it. This is optional, and lets openpathogen run PointFinder (for supported species) and show CABBAGE resistance rates. You can also enter or change the species later on the results page to view CABBAGE rates.</li>
         <li>Click <strong>Run</strong>. You can follow progress in the Logs panel below, which also shows the exact KMA, fastp, and Deacon commands used.</li>

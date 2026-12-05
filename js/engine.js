@@ -61,6 +61,7 @@ export function threadCount(concurrency = 1, { nanopore = false } = {}) {
   return Math.min(perWorker, cap);
 }
 
-// Above this much input the wasm32 build may run out of memory (it has at
-// most 4 GB, and a phone's browser tab much less). A warning, not a limit.
-export const WASM32_INPUT_WARN_BYTES = 400 * 1024 * 1024;
+// Inputs stream via WORKERFS and intermediates spill to OPFS, so linear memory
+// holds only indexes and working buffers. Warn on wasm32 (4 GB ceiling, and
+// tighter on mobile tabs) only when inputs are multi-GB metagenomes.
+export const WASM32_INPUT_WARN_BYTES = 2 * 1024 * 1024 * 1024;

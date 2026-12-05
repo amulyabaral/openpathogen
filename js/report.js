@@ -28,9 +28,10 @@ import { parseResFile } from './resfinder-db.js';
 import { describeHit, classGroup, CLASS_GROUPS, antibioticPhrase, sameVariantFamily, intrinsicNote } from './genes.js';
 import { loadAssociations, getManifest, linkedEvidence, pointEvidence, resolveSpecies, STANDARDS, DEFAULT_STANDARD } from './cabbage.js';
 import { antibioticClasses } from './antibiotic-classes.js';
-import { describeThresholds, num } from './thresholds.js';
+import { describeThresholds, normaliseThresholds, num } from './thresholds.js';
 import { classifyResult, partialPhrase } from './hits.js';
 import { pointfinderSpecies, mutationLabel, listedAt, POINTFINDER_COVERS, POINT_CALL } from './pointfinder.js';
+import { lookupGeneContext, describeGeneContext, ARGJACENT_VERSION } from './argjacent.js';
 
 const AMR_DBS = new Set(['resfinder', 'card_homolog']);
 export const DB_NAMES = { resfinder: 'ResFinder 2.6.0', card_homolog: 'CARD 4.0.1', vfdb_core: 'VFDB set A' };
@@ -276,7 +277,15 @@ export function mountReport(el, ctx) {
   //        removal), species, pointRun: { selected, species } (PointFinder
   //        at the run), onSpeciesChange, onCsv, openHit, log }
   const model = buildModel(ctx.results, ctx.thresholds);
-  const st = { species: ctx.species || '', standard: DEFAULT_STANDARD, assoc: null, assocErr: null, release: null, loading: true };
+  const st = {
+    species: ctx.species || '',
+    standard: DEFAULT_STANDARD,
+    assoc: null,
+    assocErr: null,
+    release: null,
+    loading: true,
+    context: ctx.context || null,
+  };
 
   renderShell();
   renderBody();
@@ -308,6 +317,7 @@ export function mountReport(el, ctx) {
     ];
     if (ctx.qc) facts.push(['Read quality', `<span class="qc-${esc(ctx.qc.tone)}">${esc(ctx.qc.text)}</span>`]);
     if (ctx.host) facts.push(['Human reads', hostFact(ctx.host)]);
+    facts.push(['Genomic context', contextFact(st.context), 'rep-fact-context']);
     facts.push(['Analyzed', esc(when)]);
     el.innerHTML = `
       <article class="report" aria-labelledby="rep-title">
@@ -318,6 +328,8 @@ export function mountReport(el, ctx) {
         </header>
         <div class="report-body"></div>
       </article>`;
+    const ctxFactRow = el.querySelector('#rep-fact-context');
+    if (ctxFactRow) ctxFactRow.hidden = !st.context;
     const input = el.querySelector('#rep-species');
     input.addEventListener('change', () => {
       st.species = input.value.trim();
@@ -339,6 +351,17 @@ export function mountReport(el, ctx) {
     st.species = text || '';
     const input = el.querySelector('#rep-species');
     if (input) input.value = st.species;
+    renderBody();
+  }
+
+  function setContext(newContext) {
+    st.context = newContext || null;
+    const ctxFactRow = el.querySelector('#rep-fact-context');
+    if (ctxFactRow) {
+      ctxFactRow.hidden = !st.context;
+      const dd = ctxFactRow.querySelector('dd');
+      if (dd) dd.innerHTML = contextFact(st.context);
+    }
     renderBody();
   }
 
@@ -606,12 +629,15 @@ export function mountReport(el, ctx) {
     const closest = !e.best.call?.evidence && grp.g.key === 'beta-lactam' && e.best.identity != null && e.best.identity < 100
       ? `<p class="rep-note">Closest known allele (${e.best.identity.toFixed(1)}% identity). The spectrum of the allele in this sample may differ.</p>` : '';
     const rows = ev ? rowsForGroup(ev.rows, grp, item) : [];
+    const gCtx = item.first ? lookupGeneContext(st.context, e.best.db, e.best.template) : null;
+    const ctxSummary = gCtx ? describeGeneContext(gCtx, st.context?.idToMeta) : null;
     return `
       <div class="rep-gene">
-        <div class="rep-gene-id">${geneBtn(e.best, e.gene)}${e.tag ? `<span class="rep-tag">${esc(e.tag)}</span>` : ''}${e.warnings.length ? '<span class="rep-tag rep-tag-warn">check alignment</span>' : ''}</div>
+        <div class="rep-gene-id">${geneBtn(e.best, e.gene)}${e.tag ? `<span class="rep-tag">${esc(e.tag)}</span>` : ''}${ctxSummary?.multiContext ? '<span class="rep-tag" title="Multiple distinct certified flanking contexts in this sample">multi-context</span>' : ''}${e.warnings.length ? '<span class="rep-tag rep-tag-warn">check alignment</span>' : ''}</div>
         <div class="rep-gene-info">
           <p class="rep-drugs">${esc(drugTxt)}</p>
           ${item.first ? `<p class="rep-meta">${esc(hitMeta(e))}</p>` : ''}
+          ${ctxSummary ? `<p class="rep-context">${esc(ctxSummary.text)}</p>` : ''}
           ${item.first ? evidenceHtml(e) : ''}
           ${rows.length ? `<p class="rep-evidence">${evidenceText(species, ev, rows)}</p>` : ''}
           ${e.notes.map(n => `<p class="rep-note">ResFinder note: ${esc(n)}</p>`).join('')}
@@ -718,12 +744,17 @@ export function mountReport(el, ctx) {
   }
 
   function footer(withCabbage) {
-    const th = ctx.thresholds ? describeThresholds(ctx.thresholds) : null;
+    const th = ctx.thresholds ? normaliseThresholds(ctx.thresholds) : null;
+    const idPct = th ? Math.round(th.identity * 100) : null;
+    const covPct = th ? Math.round(th.coverage * 100) : null;
     const lines = [
-      `Genes were detected by mapping reads with KMA, with ResFinder's settings.${th ? ` A gene is called when it reaches ${th}; a hit at the identity threshold but below the coverage threshold is listed as partial, and so is a gene whose protein a stop codon or frameshift cuts short.` : ''} Reads that KMA divided between sister alleles of one gene are counted together. Drug classes and antibiotics come from the ResFinder phenotype table. This is a prediction from the genome, not a susceptibility test. Confirm results that matter for treatment in the laboratory.`,
+      `Genes were detected by mapping reads with KMA using ResFinder's alignment settings.${th ? ` A gene is called when it meets at least ${idPct}% sequence identity across the aligned region and ${covPct}% gene coverage. Hits that meet the identity cutoff but fall below the coverage cutoff, or carry a premature stop codon or frameshift, are reported separately as partial genes.` : ''} When KMA splits reads across closely related variants of the same gene, they are combined into a single call. Drug classes and antibiotic annotations come from the ResFinder phenotype table. These results are genotype-based predictions rather than antimicrobial susceptibility tests; any finding used to guide treatment should be confirmed in the laboratory.`,
     ];
     if (ctx.host?.stats) {
       lines.push('Human reads were removed before gene detection with Deacon 0.18.0 and its panhuman-1 index (k=31, w=61), on this device.');
+    }
+    if (st.context && !st.context.skipped && !st.context.error) {
+      lines.push(`Flanking genomic contexts around detected genes were reconstructed directly from paired-end reads without whole-sample assembly using ARGjacent ${esc(ARGJACENT_VERSION)} (two-pass minimizer anchor walk, base-level branching extension, strict and tolerant read-level certification with a 30 bp terminal margin, four-tier two-sided flank pairing, and lossless GFA v1.0 graph compaction).`);
     }
     const pev = model.point?.ev;
     if (pev) {
@@ -764,7 +795,21 @@ export function mountReport(el, ctx) {
     ctx.onCsv('cabbage_predictions.csv', lines.join('\n') + '\n');
   }
 
-  return { setSpecies };
+  return { setSpecies, setContext };
+}
+
+function contextFact(c) {
+  if (!c) return '';
+  if (c.error) return `<span class="qc-warn">Reconstruction failed (${esc(c.error)}).</span>`;
+  if (c.skipped) return esc('Skipped (no called genes to extend)');
+  const nGenes = c.targets?.length || 0;
+  const bits = [
+    `${fmtN(c.nContexts || 0)} context${c.nContexts === 1 ? '' : 's'} across ${fmtN(nGenes)} gene${nGenes === 1 ? '' : 's'}`,
+    `${fmtN(c.nCertain1kb || 0)} ≥1 kb certified`,
+  ];
+  if (c.nPairs) bits.push(`${fmtN(c.nPairs)} two-sided pair${c.nPairs === 1 ? '' : 's'}`);
+  bits.push(`ARGjacent ${ARGJACENT_VERSION}`);
+  return esc(bits.join(' · '));
 }
 
 // "504,504 of 512,196 reads removed (98.5%)", or the failure.

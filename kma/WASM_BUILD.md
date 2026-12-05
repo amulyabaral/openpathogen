@@ -256,11 +256,8 @@ database), so the default `require-corp` mode is sufficient.
   worker_threads pthread bootstrap can hang at pool init even though the browser path
   works. Validate in a real browser.
 
-## 6. Tuning / future work
+## 6. Streaming large metagenomes (`WORKERFS` + `kma_start`)
 
-- **Thread count** = `navigator.hardwareConcurrency`, bounded by the baked pool size.
-  Raise both (the `PTHREAD_POOL_SIZE` expression + the cap) together if desired.
-- **`MAXIMUM_MEMORY`** (16 GB) only caps growth; bump it for very large samples.
-- **WorkerFS** could back huge input FASTQs by `Blob` instead of copying them into MEMFS,
-  cutting peak memory further. Inputs are currently written into MEMFS.
-- **`-msimd128`** (WASM SIMD) may speed KMA's inner alignment loops if they vectorize.
+- **Zero-copy input streaming:** Input FASTQs are mounted via Emscripten `WORKERFS` (`/mnt/input/*`), and `runinput.c` sets `INPUT_CHUNK` to **4 MiB** (`patches/0004-workerfs-4mb-input.patch`) so `FileReaderSync` issues ~256 reads per GB instead of small syscalls. Zero bytes of raw FASTQ are copied into `MEMFS`.
+- **Asynchronous wrapper pthread (`kma_start`):** `wasm_wrapper.c` runs `kma_main()` on a dedicated pthread while the Web Worker's main JS runtime thread stays in its event loop servicing `WORKERFS` reads and `stdio` proxies immediately, allowing `wasm_ringpipe.c` to use pure atomic `futex_wait`.
+- **Thread count & memory ceiling:** `MAXIMUM_MEMORY` is 16 GB on `wasm64` (4 GB on `wasm32`), now needed only for database indexes and on-target AMR/VF hit buffers rather than raw input files.

@@ -1,19 +1,38 @@
 /* kma-runner.worker.js — runs ONE KMA analysis in an isolated Web Worker.
  *
  * Why a worker:
- *   - KMA is multithreaded (pthreads). pthread_join() blocks the calling
- *     thread; you cannot block the main browser thread, so KMA must run here.
- *   - A fresh worker is spawned per run and terminated afterwards. That gives
- *     clean KMA globals every run and frees grown (multi-GB, Memory64) linear
- *     memory back to the OS — replacing the old whole-memory snapshot/restore.
+ *   - KMA is multithreaded (pthreads). A fresh worker is spawned per run and
+ *     terminated afterwards, giving clean KMA globals every run and returning
+ *     any grown linear memory back to the OS immediately.
+ *   - Input FASTQs mount zero-copy via WORKERFS (4 MiB FileBuff reads; 0 bytes
+ *     of raw FASTQ staged in MEMFS), while kma_start() runs kma_main() on a
+ *     wrapper pthread so this worker's JS event loop services WORKERFS reads
+ *     and stdio proxies with zero latency.
  *
- * This is loaded as a CLASSIC worker (not type:"module") so it can
- * importScripts() the Emscripten glue, which is itself a classic script.
+ * Loaded as a CLASSIC worker so it can importScripts() the Emscripten glue.
  */
 
-// ?v= busts caches when the build changes (old glue + new wasm must not mix)
-const KMA_BUILD = 'wasm32a';
+const KMA_BUILD = 'wasm32b';
 const KMA_DIR_URL = new URL('../kma/', self.location.href).href;
+
+// Emscripten 7+ spawns pthread pool workers at self.location.href with
+// self.name === 'em-pthread'; route them directly to the matching WASM glue.
+if (self.name === 'em-pthread') {
+  const p = new URLSearchParams(self.location.search).get('engine');
+  const mem64 = (() => {
+    try {
+      const m = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 5, 3, 1, 4, 1]);
+      return WebAssembly.validate(m) && !!new WebAssembly.Memory({ address: 'i64', initial: 1n, maximum: 1n });
+    } catch (_) { return false; }
+  })();
+  const eng = p === 'wasm32' || p === 'wasm64' ? p : (mem64 ? 'wasm64' : 'wasm32');
+  importScripts(KMA_DIR_URL + (eng === 'wasm32' ? 'kma32.js' : 'kma.js') + '?v=' + KMA_BUILD);
+} else {
+
+const WORKER_IO_URL = new URL('./worker-io.js?v=' + KMA_BUILD, self.location.href).href;
+
+importScripts(WORKER_IO_URL);
+const WIO = self.WorkerIO;
 
 let modulePromise = null;
 
@@ -51,9 +70,9 @@ function loadModule(engine, threads) {
       onAbort(reason) { reject(new Error('KMA module aborted: ' + reason)); },
     };
     if (engine === 'wasm32') {
-      // Same pool rule as the wasm64 build: producer and consumer stages
-      // may each run -t threads, plus the pipe threads.
-      Module.kmaPoolSize = 2 * Math.max(threads || 4, 4) + 2;
+      // Producer and consumer stages may each run -t threads, plus the pipe
+      // threads and the async kma_start wrapper pthread.
+      Module.kmaPoolSize = 2 * Math.max(threads || 4, 4) + 4;
       const [memory, mb] = createWasm32Memory();
       if (memory) {
         Module.wasmMemory = memory;
@@ -72,63 +91,62 @@ function loadModule(engine, threads) {
 
 function post(msg, transfer) { self.postMessage(msg, transfer || []); }
 
-// Stream a File into a MEMFS path. The file's full size is preallocated up
-// front (FS.ftruncate) so MEMFS makes ONE backing allocation instead of
-// repeatedly growing+copying its Uint8Array (which peaks ~2x and OOMs on large
-// inputs). Reads stay fully in-memory/fast — unlike WORKERFS, whose on-demand
-// FileReaderSync reads are orders of magnitude slower on big files.
-async function writeFileStreamed(FS, path, file) {
-  const stream = FS.open(path, 'w');
-  try {
-    if (file.size > 0) FS.ftruncate(stream.fd, file.size);
-    const reader = file.stream().getReader();
-    let position = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      FS.write(stream, value, 0, value.length, position);
-      position += value.length;
+function runKmaAsync(Module, argsStr) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timer = null;
+    const finish = (code) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearInterval(timer);
+      Module._onKmaDone = null;
+      resolve(code);
+    };
+    Module._onKmaDone = (code) => finish(code);
+    const rc = Module.ccall('kma_start', 'number', ['string'], [argsStr]);
+    if (rc !== 0) {
+      settled = true;
+      Module._onKmaDone = null;
+      reject(new Error(`kma_start failed to launch (code ${rc})`));
+      return;
     }
-  } finally {
-    FS.close(stream);
-  }
+    timer = setInterval(() => {
+      try {
+        if (Module.ccall('kma_state', 'number') === 2) {
+          finish(Module.ccall('kma_code', 'number'));
+        }
+      } catch (_) {}
+    }, 200);
+  });
 }
 
 self.onmessage = async (e) => {
   const job = e.data;
   if (!job || job.type !== 'run') return;
 
+  let stagedIn = null;
   try {
     const Module = await loadModule(job.engine, job.threads);
     const FS = Module.FS;
 
-    // Stage the database + input files into MEMFS at the planned paths.
+    // Stage the database directories + index files into MEMFS.
     for (const dir of job.mkdirs) {
       try { FS.mkdir(dir); } catch (_) { /* already exists */ }
     }
-    // Database index bytes arrive already in memory (transferred buffers).
     for (const w of job.writes) {
       FS.writeFile(w.path, w.data);
     }
-    // Input FASTQs are streamed from their File objects into preallocated MEMFS
-    // files (see writeFileStreamed), so a large sample avoids the grow-and-copy
-    // memory spike while keeping fast in-memory reads.
-    for (const inp of job.inputFiles) {
-      await writeFileStreamed(FS, inp.path, inp.file);
-    }
 
-    // Run KMA. kma_main returns its exit status; on exit() Emscripten throws
-    // an ExitStatus carrying the same code.
-    let exitCode = 0;
-    try {
-      exitCode = Module.ccall('kma_run', 'number', ['string'], [job.args]);
-    } catch (err) {
-      if (err && (err.name === 'ExitStatus' || typeof err.status === 'number')) {
-        exitCode = err.status || 0;
-      } else {
-        throw err;
-      }
-    }
+    // Mount input FASTQs zero-copy via WORKERFS (0 bytes of raw FASTQ in MEMFS),
+    // falling back to streamed MEMFS staging only if FileReaderSync is unavailable.
+    const inDir = job.inputDir || '/mnt/input';
+    stagedIn = await WIO.stageInputFiles(
+      Module,
+      job.inputFiles.map(inp => ({ name: inp.name, file: inp.file, bytes: inp.bytes })),
+      inDir,
+    );
+
+    const exitCode = await runKmaAsync(Module, job.args);
 
     // Read outputs back out of MEMFS, transferring binary buffers zero-copy.
     const outputs = {};
@@ -153,5 +171,9 @@ self.onmessage = async (e) => {
     post({ type: 'done', exitCode, outputs }, transfer);
   } catch (err) {
     post({ type: 'error', message: (err && err.message) || String(err) });
+  } finally {
+    try { stagedIn?.cleanup(); } catch (_) {}
   }
 };
+
+} // end non-pthread runner worker

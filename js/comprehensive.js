@@ -13,6 +13,7 @@ import { normaliseThresholds } from './thresholds.js';
 import {
   pointfinderSpecies, loadPointFinderManifest, loadCatalogue, pointfinderDatabase, evaluatePointFinder,
 } from './pointfinder.js';
+import { runArgjacentForResults } from './argjacent.js';
 
 export const COMPREHENSIVE_DBS = [
   { key: 'resfinder', label: 'Resistance genes (ResFinder)', kind: 'amr' },
@@ -22,9 +23,9 @@ export const COMPREHENSIVE_DBS = [
   { key: 'pointfinder', label: 'Point mutations (PointFinder)', kind: 'point' },
 ];
 
-export function runFastp(files, { paired, nanopore, options } = {}) {
+export function runFastp(files, { paired, nanopore, options, tmpRunId = null } = {}) {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./fastp-runner.worker.js?v=wasm32b', import.meta.url));
+    const worker = new Worker(new URL(`./fastp-runner.worker.js?v=wasm32c&engine=${ENGINE}`, import.meta.url));
     worker.onmessage = (e) => {
       const m = e.data;
       if (m.type === 'log') {
@@ -42,7 +43,7 @@ export function runFastp(files, { paired, nanopore, options } = {}) {
       reject(new Error(err.message || 'fastp worker crashed'));
     };
     const threads = nanopore ? threadCount(1) : 1;
-    worker.postMessage({ type: 'run', files, paired, nanopore, options, engine: ENGINE, threads });
+    worker.postMessage({ type: 'run', files, paired, nanopore, options, tmpRunId, engine: ENGINE, threads });
   });
 }
 
@@ -50,11 +51,12 @@ let fastpLog = null;
 export function setFastpLog(fn) { fastpLog = fn; }
 
 export async function runComprehensive(files, readType, {
-  onStep, onProgress, log, runQc = true, removeHost = false, sampleName = 'sample', dbKeys, thresholds, fastpOptions,
-  species = '',
+  onStep, onProgress, log, runQc = true, removeHost = false, runContext = false, flankBp = 10000,
+  sampleName = 'sample', dbKeys, thresholds, fastpOptions, species = '', tmpRunId = null,
 } = {}) {
   const paired = readType === 'paired';
   const nanopore = readType === 'nanopore';
+  const wantContext = paired && runContext;
   // PointFinder runs only for a species it covers.
   const pointFolder = pointfinderSpecies(species);
   const dbs = (dbKeys?.length
@@ -66,7 +68,7 @@ export async function runComprehensive(files, readType, {
       ? `PointFinder has no references for ${species}; point mutations were not checked.`
       : 'No species was given, so point mutations were not checked (PointFinder needs the species).', 'info');
   }
-  const total = dbs.length + (runQc ? 1 : 0) + (removeHost ? 1 : 0);
+  const total = dbs.length + (runQc ? 1 : 0) + (removeHost ? 1 : 0) + (wantContext ? 1 : 0);
   let stepNo = 0;
   const step = (text) => onStep?.(++stepNo, total, text);
 
@@ -78,7 +80,7 @@ export async function runComprehensive(files, readType, {
   if (runQc) {
     step('Quality control (fastp)…');
     try {
-      const out = await runFastp(files, { paired, nanopore, options: fastpOptions });
+      const out = await runFastp(files, { paired, nanopore, options: fastpOptions, tmpRunId });
       qc = out.report;
       qcHtml = out.html || null;
       qcReads = out.reads || [];
@@ -107,6 +109,7 @@ export async function runComprehensive(files, readType, {
     try {
       const out = await removeHumanReads(inputs, {
         names,
+        tmpRunId,
         onProgress: (done, all) => onProgress?.(`${label} ${Math.min(100, Math.round(100 * done / all))}%`),
         log,
       });
@@ -122,13 +125,12 @@ export async function runComprehensive(files, readType, {
   }
 
   // ── Gene databases on the (optionally filtered) reads ──
-  // On Illumina reads, KMA's single-threaded gzip decompression is the
-  // primary bottleneck on AMR/VF databases, leaving most CPU cores idle
-  // during a single run. On Memory64 desktop browsers with enough cores and
-  // memory headroom, running 2–3 databases concurrently cuts multi-database
-  // wall time roughly in half. Large Nanopore runs are alignment-bound (they
-  // already saturate all CPU cores in one worker), so running them one at a
-  // time with full threads avoids doubling peak memory and cache contention.
+  // Input FASTQs mount zero-copy via WORKERFS (0 bytes of FASTQ in MEMFS), so
+  // even 50+ GB Illumina metagenomes can safely screen 2–3 databases in
+  // parallel instead of bottlenecking on one worker's single-threaded gzip
+  // decompression. Large Nanopore runs are alignment-bound (saturating all CPU
+  // cores in one worker), so running them sequentially with full threads avoids
+  // cache contention.
   const inputBytes = analysisFiles.reduce((n, f) => n + (f?.size || 0), 0);
   const cores = navigator.hardwareConcurrency || 4;
   const memGB = navigator.deviceMemory || 8;
@@ -136,8 +138,8 @@ export async function runComprehensive(files, readType, {
   if (ENGINE === 'wasm64' && dbs.length >= 2 && cores >= 4 && memGB >= 4) {
     if (inputBytes <= 150 * 1024 * 1024) {
       concurrency = Math.min(dbs.length, Math.max(2, Math.floor(cores / 3)), 3);
-    } else if (!nanopore && inputBytes <= 1500 * 1024 * 1024) {
-      concurrency = Math.min(dbs.length, 2);
+    } else if (!nanopore) {
+      concurrency = Math.min(dbs.length, cores >= 8 && memGB >= 8 ? 3 : 2);
     }
   }
   const config = {
@@ -179,8 +181,28 @@ export async function runComprehensive(files, readType, {
     };
     await Promise.all(Array.from({ length: concurrency }, worker));
   }
+
+  // ── Optional certified genomic context reconstruction (ARGjacent, paired-end) ──
+  let context = null;
+  if (wantContext) {
+    const label = 'Genomic context (ARGjacent)…';
+    step(label);
+    try {
+      context = await runArgjacentForResults(analysisFiles, results, config.thresholds, {
+        flank: flankBp,
+        sampleName,
+        tmpRunId,
+        onProgress: (txt) => onProgress?.(txt),
+        log,
+      });
+    } catch (err) {
+      context = { error: err.message };
+      log?.(`Genomic context reconstruction failed (${err.message}). Gene calls are unaffected.`, 'warn');
+    }
+  }
+
   onStep?.(total, total, 'Done');
-  return { qc, qcHtml, qcReads, host, usedFiltered: analysisFiles !== files, results };
+  return { qc, qcHtml, qcReads, host, context, analysisFiles, usedFiltered: analysisFiles !== files, results };
 }
 
 // KMA against the species' PointFinder references, then every curated

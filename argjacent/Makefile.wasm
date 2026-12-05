@@ -1,0 +1,45 @@
+# Makefile for building ARGjacent (aw + awx + awv) as WebAssembly Memory64 (wasm64)
+#
+#   emmake make -f Makefile.wasm clean
+#   emmake make -f Makefile.wasm -j2
+
+CC = emcc
+OBJDIR = build64
+
+SRCS = aw.c awx.c awv.c wasm_wrapper.c
+OBJS = $(SRCS:%.c=$(OBJDIR)/%.o)
+
+COMMON = -O3 -std=c11 -pthread -sMEMORY64=1 -sUSE_ZLIB=1 \
+	-DAW_NO_MAIN -DAWX_NO_MAIN -DAWV_NO_MAIN
+CFLAGS = -Wall -Wextra -Wno-unused-parameter $(COMMON)
+
+LDFLAGS = $(COMMON) \
+	-sWASM=1 \
+	-sEXPORTED_FUNCTIONS='["_argjacent_aw_run","_argjacent_aw_anchors","_argjacent_awx_run","_argjacent_awv_run","_argjacent_get_version","_malloc","_free"]' \
+	-sEXPORTED_RUNTIME_METHODS='["ccall","cwrap","UTF8ToString","stringToUTF8","FS","WORKERFS"]' \
+	-sALLOW_MEMORY_GROWTH=1 \
+	-sINITIAL_MEMORY=67108864 \
+	-sMAXIMUM_MEMORY=17179869184 \
+	-sDEFAULT_PTHREAD_STACK_SIZE=2097152 \
+	-sFORCE_FILESYSTEM=1 \
+	-sEXIT_RUNTIME=0 \
+	-sPTHREAD_POOL_SIZE='Math.min(Math.max((typeof navigator!=="undefined"&&navigator.hardwareConcurrency)||4,2),16)' \
+	-lm -lworkerfs.js
+
+WASM_OUTPUT = argjacent.js argjacent.wasm
+
+.PHONY: all clean
+
+all: argjacent.js
+
+$(OBJDIR):
+	mkdir -p $(OBJDIR)
+
+$(OBJDIR)/%.o: %.c | $(OBJDIR)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+argjacent.js: $(OBJS)
+	$(CC) $(CFLAGS) -o argjacent.js $(OBJS) $(LDFLAGS) --no-entry
+
+clean:
+	$(RM) -r $(OBJDIR) $(WASM_OUTPUT)
