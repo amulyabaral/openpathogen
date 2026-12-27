@@ -104,10 +104,8 @@ code{font-size:var(--fs-sm);border:1px solid var(--rule);border-radius:var(--r);
 .wiz-nav:hover:not(:disabled){border-color:var(--ink);background:var(--ink);color:var(--bg)}
 .wiz-nav:disabled{opacity:.32;cursor:not-allowed}
 .wiz-arrow{display:block;width:14px;height:14px;flex-shrink:0}
-.wiz-meta{display:flex;align-items:center;justify-content:center;gap:6px;min-width:0;text-align:center;font-size:var(--fs-sm)}
-.wiz-step-num{font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
-.wiz-step-sep{color:var(--border)}
-.wiz-step-name{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wiz-meta{display:flex;align-items:center;justify-content:center;min-width:0;text-align:center;font-size:var(--fs-sm)}
+.wiz-step-name{font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wiz-prog{position:absolute;left:0;right:0;bottom:-1px;height:2px;background:transparent;pointer-events:none}
 .wiz-prog > i{display:block;height:100%;width:12.5%;background:var(--ink);transition:width .25s cubic-bezier(.4,0,.2,1)}
 
@@ -512,10 +510,6 @@ html.doc-body,body.doc-body{height:auto;overflow:auto}
   .wizard{height:470px}
   .wiz-bar{padding:8px 10px;gap:6px}
   .wiz-nav{padding:6px 10px;min-height:36px}
-  .wiz-meta{flex-direction:column;gap:0;line-height:1.25}
-  .wiz-step-num{font-size:var(--fs-xs)}
-  .wiz-step-sep{display:none}
-  .wiz-step-name{font-size:var(--fs-sm);color:var(--ink)}
   .wiz-body{padding:16px}
   .wiz-q{font-size:18px}
   .wiz-desc{font-size:var(--fs-sm);margin-bottom:14px}

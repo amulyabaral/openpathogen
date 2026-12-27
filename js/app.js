@@ -376,13 +376,11 @@ function renderWizardBar() {
   const idx = Math.max(0, steps.indexOf(displayStep));
   const total = steps.length;
 
-  const numEl = document.getElementById('wiz-step-num');
   const nameEl = document.getElementById('wiz-step-name');
   const progEl = document.getElementById('wiz-prog-bar');
   const prevBtn = document.getElementById('wiz-prev');
   const nextBtn = document.getElementById('wiz-next');
 
-  if (numEl) numEl.textContent = state.running ? 'Running' : `Step ${idx + 1} of ${total}`;
   if (nameEl) nameEl.textContent = state.running ? 'Analysis in progress' : (STEP_LABELS[currentStep] || '');
   if (progEl) progEl.style.width = `${Math.round(((idx + 1) / total) * 100)}%`;
 
