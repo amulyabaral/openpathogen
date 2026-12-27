@@ -75,13 +75,20 @@ const term = {
     const line = document.createElement('div');
     line.className = 'term-line term-' + (level || 'info');
     line.textContent = msg;
-    this.el.appendChild(line);
-    this.el.scrollTop = this.el.scrollHeight;
+    if (this.el) {
+      this.el.appendChild(line);
+      this.el.scrollTop = this.el.scrollHeight;
+    }
     this.lines.push(msg);
+    const resLog = document.getElementById('results-log');
+    if (resLog) {
+      resLog.appendChild(line.cloneNode(true));
+      resLog.scrollTop = resLog.scrollHeight;
+    }
   },
   clear() {
     if (!this.el) this.el = document.getElementById('terminal');
-    this.el.innerHTML = '';
+    if (this.el) this.el.innerHTML = '';
     this.lines = [];
   },
   // Plain-text transcript of everything logged this run — bundled with the
@@ -155,22 +162,33 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 });
 
-// ── Logs panel ──
+// ── Logs panel (lives inside the Analysis-in-progress card; collapsed by default) ──
 
 function setupLogsToggle() {
   const card = document.getElementById('terminal-card');
   const toggle = document.getElementById('terminal-toggle');
+  const status = document.getElementById('run-status');
+  if (!card || !toggle) return;
   toggle.addEventListener('click', () => {
     const collapsed = card.classList.toggle('collapsed');
     toggle.setAttribute('aria-expanded', String(!collapsed));
+    status?.classList.toggle('logs-open', !collapsed);
+    if (!collapsed && term.el) term.el.scrollTop = term.el.scrollHeight;
   });
 }
 
-// Errors land in the Logs panel; surface it instead of failing silently
-// when the panel happens to be collapsed.
+function collapseLogs() {
+  const card = document.getElementById('terminal-card');
+  const toggle = document.getElementById('terminal-toggle');
+  const status = document.getElementById('run-status');
+  card?.classList.add('collapsed');
+  toggle?.setAttribute('aria-expanded', 'false');
+  status?.classList.remove('logs-open');
+}
+
 function expandLogs() {
-  document.getElementById('terminal-card').classList.remove('collapsed');
-  document.getElementById('terminal-toggle').setAttribute('aria-expanded', 'true');
+  // Intentionally does not auto-open the log panel during a run; errors are
+  // surfaced inline where the user is looking and also recorded in the log.
 }
 
 // ── Run options (fastp + database selection + wizard steps) ──
@@ -1252,9 +1270,9 @@ async function loadExample() {
     term.push('Ready. Step through the options or press Next to use defaults.', 'ok');
   } catch (err) {
     term.push('Failed to load example: ' + err.message, 'error');
-    expandLogs();
     term.push('ENA could not be reached from this browser. Try again later, or choose your own FASTQ files.', 'info');
     clearReads(); // half a pair is no use: back to the empty step, ready to try again
+    showUploadNote('Could not load example from ENA: ' + err.message);
   } finally {
     btn.textContent = original;
     btn.disabled = false;
@@ -1615,8 +1633,8 @@ async function doFetchRun() {
     term.push('Files ready. Step through the options or press Next to use defaults.', 'ok');
   } catch (err) {
     term.push('Could not fetch run: ' + err.message, 'error');
-    expandLogs();
     clearReads(); // half a pair is no use: back to the empty step, ready to try again
+    showUploadNote('Could not fetch run: ' + err.message);
   } finally {
     btn.textContent = original;
     btn.disabled = false;
@@ -1634,10 +1652,14 @@ async function doFetchRun() {
 async function doRun() {
   if (state.running || !state.wasmReady || !state.files.r1) return;
   state.running = true;
+  collapseLogs();
   updateRunButton();
   setRunning(true);
   term.clear();
   document.getElementById('results').innerHTML = '';
+  const hint = document.getElementById('run-hint');
+  if (hint) hint.classList.remove('is-error');
+  let runError = null;
 
   const files = [state.files.r1];
   if (state.readType === 'paired' && state.files.r2) files.push(state.files.r2);
@@ -1697,13 +1719,21 @@ async function doRun() {
     });
     pushNav('results', 'review', 'fwd');
   } catch (err) {
-    term.push('Error: ' + err.message, 'error');
-    expandLogs();
+    runError = err.message || 'Analysis failed.';
+    term.push('Error: ' + runError, 'error');
   } finally {
     try { await wakeLock?.release(); } catch (_) {}
     state.running = false;
     setRunning(false);
     updateRunButton();
+    if (runError) {
+      const errHint = document.getElementById('run-hint');
+      if (errHint) {
+        errHint.hidden = false;
+        errHint.classList.add('is-error');
+        errHint.textContent = 'Error: ' + runError;
+      }
+    }
   }
 }
 
@@ -1745,7 +1775,7 @@ function renderComprehensive({ qc, qcHtml, qcReads, host, context, analysisFiles
     <details class="ev comp-section" data-section="${i}"${ok ? '' : ' open'}>
       <summary><span class="ev-name">Gene table · ${esc(name)}</span><span class="ev-meta${ok ? '' : ' ev-failed'}">${meta}</span></summary>
       <div class="ev-body">
-        ${!ok ? '<p class="empty">This step failed. Open the Logs panel below for details.</p>'
+        ${!ok ? '<p class="empty">This step failed. Open the Run log below for details.</p>'
           : (called.length || partial.length) ? renderResTable(called, partial, r, context) + belowNote
           : '<p class="empty">No genes detected.</p>' + belowNote}
       </div>
@@ -1825,6 +1855,11 @@ function renderComprehensive({ qc, qcHtml, qcReads, host, context, analysisFiles
       html += `<div id="argj-card-slot">${renderArgjacentCard(context, canOfferOnDemand)}</div>`;
     }
   }
+  html += `
+    <details class="ev ev-log">
+      <summary><span class="ev-name">Run log</span><span class="ev-meta">${term.lines.length} line${term.lines.length === 1 ? '' : 's'}</span></summary>
+      <div class="ev-body"><div class="terminal" id="results-log" role="log"></div></div>
+    </details>`;
   html += '</div>';
 
   // ── ZIP contents: raw output (the clean reads, which can be hundreds of
@@ -1858,6 +1893,10 @@ function renderComprehensive({ qc, qcHtml, qcReads, host, context, analysisFiles
   dlFiles['hamronized_report.json'] = { data: hamronizedJson(hamronized), binary: false };
 
   area.innerHTML = html;
+  const resLog = area.querySelector('#results-log');
+  if (resLog && term.el) {
+    for (const child of term.el.childNodes) resLog.appendChild(child.cloneNode(true));
+  }
   current = { dlFiles, sampleName, report: null, hamronizedTsv: hamronizedTsvText, context: context || null, analysisFiles, results, thresholds };
 
   bindArgjacentCard(area);
@@ -2002,6 +2041,7 @@ function fmtCount(n) {
 // while a run is active. The analysis itself runs in Web Workers, so the
 // animation stays smooth while KMA/fastp/Deacon/ARGjacent crunch.
 function setRunning(on) {
+  const card = document.getElementById('run');
   const btn = document.getElementById('btn-run');
   const reviewView = document.getElementById('review-view');
   const status = document.getElementById('run-status');
@@ -2009,8 +2049,10 @@ function setRunning(on) {
   if (exampleBtn) exampleBtn.disabled = on;
   const fetchBtn = document.getElementById('btn-fetch-run');
   if (fetchBtn) fetchBtn.disabled = on;
+  if (card) card.classList.toggle('is-running', on);
   if (reviewView) reviewView.hidden = on;
   if (status) status.hidden = !on;
+  if (!on) collapseLogs();
   if (btn) btn.textContent = on ? 'Running' : 'Run';
   setLogoRunning(on);
   renderWizardBar();
@@ -2224,7 +2266,7 @@ function renderPointSection(r, i) {
     : `${n} mutation${n === 1 ? '' : 's'}${ev.minority.length ? `, ${ev.minority.length} in some reads` : ''}${ev.otherChanges.length ? `, ${ev.otherChanges.length} not in the table` : ''}${ev.caution.length ? `, ${ev.caution.length} to use with caution` : ''}`;
   let body;
   if (!ok) {
-    body = `<p class="empty">This step failed${r.pointfinderError ? ` (${esc(r.pointfinderError)})` : ''}. Open the Logs panel below for details.</p>`;
+    body = `<p class="empty">This step failed${r.pointfinderError ? ` (${esc(r.pointfinderError)})` : ''}. Open the Run log below for details.</p>`;
   } else {
     const byGene = new Map();
     for (const m of [...ev.found, ...ev.needs, ...ev.minority, ...ev.caution, ...ev.otherChanges]) {

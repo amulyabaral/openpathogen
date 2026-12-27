@@ -30,7 +30,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="favicon.png">
   <link rel="icon" id="site-favicon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="favicon.png">
-  <link rel="stylesheet" href="css/style.css?v=83">
+  <link rel="stylesheet" href="css/style.css?v=84">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -480,9 +480,18 @@
           </div>
 
           <div class="run-status" id="run-status" hidden>
-            <svg class="run-logo" id="run-logo" viewBox="-64 -28 1024 296" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M0,120A120,120 0 1,0 240,120A120,120 0 1,0 0,120ZM360,0H536A120,120 0 0,1 536,240H360A120,120 0 0,1 360,0ZM360,56H536A64,64 0 0,1 536,184H360A64,64 0 0,1 360,56Z"/></svg>
-            <span class="run-status-text">Analysis in progress. The Logs panel below shows the progress of each step.</span>
-            <span class="opt-note">Running locally in your browser. Open Logs below for details.</span>
+            <div class="run-status-head">
+              <svg class="run-logo" id="run-logo" viewBox="-64 -28 1024 296" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M0,120A120,120 0 1,0 240,120A120,120 0 1,0 0,120ZM360,0H536A120,120 0 0,1 536,240H360A120,120 0 0,1 360,0ZM360,56H536A64,64 0 0,1 536,184H360A64,64 0 0,1 360,56Z"/></svg>
+              <span class="run-status-text">Analysis in progress.</span>
+              <span class="opt-note run-status-sub">Running locally in your browser.</span>
+            </div>
+            <div class="terminal-card collapsed" id="terminal-card">
+              <button class="terminal-header" id="terminal-toggle" type="button" aria-expanded="false" aria-controls="terminal">
+                <span>Logs</span>
+                <svg class="chev terminal-caret" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <div class="terminal" id="terminal" role="log" aria-live="polite"></div>
+            </div>
           </div>
         </div>
 
@@ -523,20 +532,12 @@
     </div>
 
    </div><!-- /workspace -->
-
-   <div class="terminal-card collapsed" id="terminal-card">
-     <button class="terminal-header" id="terminal-toggle" type="button" aria-expanded="false" aria-controls="terminal">
-       <span>Logs</span>
-       <svg class="chev terminal-caret" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-     </button>
-     <div class="terminal" id="terminal" role="log" aria-live="polite"></div>
-   </div>
   </main>
 
 </div>
 
 <script src="js/vendor/fflate.min.js"></script>
-  <script type="module" src="js/app.js?v=78"></script>
+  <script type="module" src="js/app.js?v=79"></script>
 
 </body>
 </html>

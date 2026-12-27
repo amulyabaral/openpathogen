@@ -323,7 +323,7 @@ export function mountReport(el, ctx) {
       <article class="report" aria-labelledby="rep-title">
         <header class="report-head">
           <h2 class="report-title" id="rep-title">Results for ${esc(sample)}</h2>
-          ${model.failed.length ? `<p class="rep-alert">${esc(model.failed.join(' and '))} failed. Open the Logs panel below for details.</p>` : ''}
+          ${model.failed.length ? `<p class="rep-alert">${esc(model.failed.join(' and '))} failed. Open the Run log below for details.</p>` : ''}
           <dl class="report-facts">${facts.map(([k, v, id]) => `<div${id ? ` id="${id}" hidden` : ''}><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
         </header>
         <div class="report-body"></div>
@@ -446,7 +446,7 @@ export function mountReport(el, ctx) {
       if (model.partial.length) html += partialSection();
       if (model.otherCard.length) html += otherCardSection();
     } else if (model.amrFailed) {
-      html += '<section class="rep-sec"><h3 class="rep-sec-title">Resistance genes</h3><p class="rep-empty">The resistance database run failed. Open the Logs panel below for details.</p></section>';
+      html += '<section class="rep-sec"><h3 class="rep-sec-title">Resistance genes</h3><p class="rep-empty">The resistance database run failed. Open the Run log below for details.</p></section>';
       html += pointSection(species, evByMut);
     } else {
       html += '<section class="rep-sec"><p class="rep-empty">Resistance genes were not screened: select ResFinder or CARD on the input page to include them.</p></section>';
@@ -503,7 +503,7 @@ export function mountReport(el, ctx) {
     const p = model.point;
     if (!p) return '';
     if (p.failed) {
-      return `<section class="rep-sec"><h3 class="rep-sec-title">Point mutations</h3><p class="rep-empty">The PointFinder run failed${p.error ? ` (${esc(p.error)})` : ''}. Open the Logs panel below for details.</p></section>`;
+      return `<section class="rep-sec"><h3 class="rep-sec-title">Point mutations</h3><p class="rep-empty">The PointFinder run failed${p.error ? ` (${esc(p.error)})` : ''}. Open the Run log below for details.</p></section>`;
     }
     const ev = p.ev;
     const sp = `<i>${esc(shortSpecies(ev.label))}</i>`;
@@ -721,7 +721,7 @@ export function mountReport(el, ctx) {
 
   function virulenceSection() {
     if (model.vfFailed) {
-      return '<section class="rep-sec"><h3 class="rep-sec-title">Virulence factors</h3><p class="rep-empty">The VFDB run failed. Open the Logs panel below for details.</p></section>';
+      return '<section class="rep-sec"><h3 class="rep-sec-title">Virulence factors</h3><p class="rep-empty">The VFDB run failed. Open the Run log below for details.</p></section>';
     }
     if (!model.vfRan) {
       return model.amrRan.length
