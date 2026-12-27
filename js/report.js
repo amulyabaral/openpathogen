@@ -24,10 +24,8 @@
  * sample leaves the browser.
  */
 
-import { parseResFile } from './resfinder-db.js';
 import { describeHit, classGroup, CLASS_GROUPS, antibioticPhrase, sameVariantFamily, intrinsicNote } from './genes.js';
 import { loadAssociations, getManifest, linkedEvidence, pointEvidence, resolveSpecies, STANDARDS, DEFAULT_STANDARD } from './cabbage.js';
-import { antibioticClasses } from './antibiotic-classes.js';
 import { describeThresholds, normaliseThresholds, num } from './thresholds.js';
 import { classifyResult, partialPhrase } from './hits.js';
 import { mapstatOf } from './evidence.js';
@@ -94,18 +92,24 @@ function buildModel(results, thresholds) {
       const row = h.row;
       const hit = describeHit(row.Template, r.database, row);
       const members = h.members?.length ? h.members.map(x => x.template) : [row.Template];
-      let frags = 0;
+      let frags = 0, bpTotal = 0, readCount = 0;
       for (const t of members) {
         const mr = ms.rows.get(String(t).trim());
-        if (mr) frags += Number(mr.fragmentCountAln ?? mr.fragmentCount) || 0;
+        if (!mr) continue;
+        frags += Number(mr.fragmentCountAln ?? mr.fragmentCount) || 0;
+        bpTotal += Number(mr.bpTotal) || 0;
+        readCount += Number(mr.readCount) || 0;
       }
       const len = num(row.Template_length) || h.evidence?.n || 0;
-      const fpkm = (ms.totalFragments > 0 && len > 0) ? (frags * 1e9) / (len * ms.totalFragments) : null;
+      const totalFragments = ms.totalFragments || 0;
+      const fpkm = (totalFragments > 0 && len > 0) ? (frags * 1e9) / (len * totalFragments) : null;
+      const rpm = totalFragments > 0 ? (frags * 1e6) / totalFragments : null;
       Object.assign(hit, {
         section, dbLabel: label, status: h.status, by: h.by, check: h.check, warning: h.warning,
         warnings: h.warnings || [], evidenceNotes: h.notes || [], call: h,
         identity: h.numbers.identity, templateIdentity: num(row.Template_Identity),
-        coverage: h.numbers.coverage, depth: h.numbers.depth, fpkm,
+        coverage: h.numbers.coverage, depth: h.numbers.depth,
+        fpkm, rpm, frags, bpTotal, readCount, totalFragments,
       });
       if (h.status === 'partial') { m.partial.push(hit); continue; }
       if (r.database === 'vfdb_core') m.vf.push(hit);
@@ -202,30 +206,11 @@ function groupGenes(m, exclude = new Set()) {
 
 // ── Rendering ──
 
-const geneBtn = (hit, text) =>
-  `<button type="button" class="gene-btn" data-sec="${hit.section}" data-template="${esc(hit.template)}" title="Open the gene viewer">${esc(text ?? hit.gene)}</button>`;
-
-function hitMeta(e) {
-  const b = e.best;
-  const bits = [];
-  if (b.identity != null) bits.push(`${b.identity.toFixed(1)}% identity`);
-  if (b.coverage != null) bits.push(`${b.coverage.toFixed(1)}% coverage`);
-  if (b.depth != null) bits.push(`${b.depth.toFixed(b.depth < 10 ? 1 : 0)}× depth`);
-  const dbs = [];
-  for (const h of e.hits) {
-    const label = h.dbLabel.split(' ')[0];
-    const t = h.name !== e.gene ? `${label} (${h.name})` : label;
-    if (!dbs.includes(t)) dbs.push(t);
-  }
-  bits.push(dbs.join(', '));
-  return bits.join(' · ');
-}
-
 // "In CABBAGE, S. aureus with mecA tested resistant to methicillin in 97.7%
 // of 1,792 isolates, …, and to ceftaroline in 1.0% of 208. Across all
 // sequenced S. aureus with a test result, 55.2% of 12,345 were resistant to
 // methicillin, …" The four antibiotics with the most isolates tested; the
-// CSV has all of them.
+// CSV and Nerd Gene Detail have all of them.
 function evidenceText(species, ev, rows) {
   const top = rows.slice(0, 4);
   const parts = top.map((r, i) => {
@@ -241,24 +226,6 @@ function evidenceText(species, ev, rows) {
     .map((r, i) => `${pct(r.background.r, r.background.n)} of ${fmtN(r.background.n)}${i === 0 ? ' were resistant' : ''} to ${r.antibiotic}`);
   if (bg.length) text += ` Across all sequenced <i>${sp}</i> with a test result, ${esc(join(bg))}.`;
   return text;
-}
-
-// Evidence rows that belong to a class group; rows whose antibiotic has no
-// known class go with the gene's main class.
-function rowsForGroup(rows, grp, item) {
-  return rows.filter(r => {
-    const cls = antibioticClasses(r.antibiotic);
-    if (!cls) return item.main;
-    return grp.g.tokens.some(t => cls.has(t));
-  });
-}
-
-const ALN_ADVICE = 'Open the gene to see its reads.';
-
-// The warnings and notes of a gene entry as report paragraphs.
-function evidenceHtml(e) {
-  const warn = e.warnings.map((w, i) => `<p class="rep-note rep-warn">Alignment check: ${esc(w)}${i === e.warnings.length - 1 ? ` ${ALN_ADVICE}` : ''}</p>`).join('');
-  return warn + (e.evidenceNotes || []).map(n => `<p class="rep-note">${esc(n)}</p>`).join('');
 }
 
 // "73.7% of the gene at 97.6% identity; the first 270 bases are missing ·
@@ -294,7 +261,7 @@ const AB_METRICS = [
 // KMA Depth (= bpTotal / Template_length) is already normalized for gene length,
 // so Depth_i / sum(Depth) is the exact TPM-equivalent compositional share and
 // ln(Depth_i) - mean(ln(Depth)) is the scale-invariant centered log-ratio (CLR).
-function computeAbundance(items, getHit) {
+export function computeAbundance(items, getHit) {
   const byItem = new Map();
   let sumDepth = 0, posCount = 0, sumLog = 0, maxDepth = 0, maxFpkm = 0, hasFpkm = false;
   const raw = items.map((item) => {
@@ -311,7 +278,7 @@ function computeAbundance(items, getHit) {
       hasFpkm = true;
       if (fpkm > maxFpkm) maxFpkm = fpkm;
     }
-    return { item, depth, fpkm };
+    return { item, h, depth, fpkm };
   });
   const meanLog = posCount >= 2 ? sumLog / posCount : null;
   let maxAbsClr = 1;
@@ -320,15 +287,19 @@ function computeAbundance(items, getHit) {
     const clr = (meanLog != null && r.depth != null) ? (Math.log(r.depth) - meanLog)
       : (posCount === 1 && r.depth != null ? 0 : null);
     if (clr != null && Math.abs(clr) > maxAbsClr) maxAbsClr = Math.abs(clr);
-    byItem.set(r.item, { depth: r.depth, rel, fpkm: r.fpkm, clr, clrSingleton: posCount === 1, nGenes: posCount });
+    byItem.set(r.item, {
+      depth: r.depth, rel, fpkm: r.fpkm, clr, clrSingleton: posCount === 1, nGenes: posCount,
+      rpm: r.h?.rpm ?? null, frags: r.h?.frags ?? null, bpTotal: r.h?.bpTotal ?? null,
+      readCount: r.h?.readCount ?? null, totalFragments: r.h?.totalFragments ?? null,
+    });
   }
   return { byItem, hasFpkm, maxDepth, maxFpkm, maxAbsClr, count: posCount };
 }
 
-const fmtDepth = (d) => (d < 10 ? d.toFixed(1) : fmtN(Math.round(d))) + '×';
-const fmtRel = (r) => (r < 0.1 ? '<0.1%' : r >= 99.95 ? '100%' : r.toFixed(1) + '%');
-const fmtFpkm = (f) => (f >= 10000 ? (f / 1000).toFixed(1) + 'k' : f >= 100 ? fmtN(Math.round(f)) : f.toFixed(1));
-const fmtClr = (c) => (c > 0.004 ? '+' : c < -0.004 ? '−' : '') + Math.abs(c).toFixed(2);
+export const fmtDepth = (d) => (d < 10 ? d.toFixed(1) : fmtN(Math.round(d))) + '×';
+export const fmtRel = (r) => (r < 0.1 ? '<0.1%' : r >= 99.95 ? '100%' : r.toFixed(1) + '%');
+export const fmtFpkm = (f) => (f >= 10000 ? (f / 1000).toFixed(1) + 'k' : f >= 100 ? fmtN(Math.round(f)) : f.toFixed(1));
+export const fmtClr = (c) => (c > 0.004 ? '+' : c < -0.004 ? '−' : '') + Math.abs(c).toFixed(2);
 
 function abTooltip(ab) {
   if (!ab) return '';
@@ -505,10 +476,7 @@ export function mountReport(el, ctx) {
   }
 
   function setNerdMode(on) {
-    const next = !!on;
-    if (st.nerd === next) return;
-    st.nerd = next;
-    render();
+    st.nerd = !!on;
   }
 
   function groupPointFound(found) {
@@ -526,8 +494,7 @@ export function mountReport(el, ctx) {
 
   function render() {
     const d = computeDerived();
-    if (st.nerd) renderNerd(d);
-    else renderSimple(d);
+    renderReport(d);
     bindInteractiveControls();
     emitCsv(d.species, d.evByGene, d.evByMut);
   }
@@ -551,7 +518,7 @@ export function mountReport(el, ctx) {
     facts.push(['Genomic context', contextFact(st.context), 'rep-fact-context', !st.context]);
     facts.push(['Analyzed', esc(analyzedWhen)]);
 
-    const alertHint = st.nerd ? 'Open the Run log below for details.' : 'Turn on Nerd mode to inspect the run log.';
+    const alertHint = '<span class="res-nerd-only">Open the Run log below for details.</span><span class="res-simple-only">Turn on Nerd mode to inspect the run log.</span>';
     return `<header class="report-head">
       <h2 class="report-title" id="rep-title">Results for ${esc(sample)}</h2>
       ${model.failed.length ? `<p class="rep-alert">${esc(model.failed.join(' and '))} failed. ${alertHint}</p>` : ''}
@@ -559,8 +526,8 @@ export function mountReport(el, ctx) {
     </header>`;
   }
 
-  function renderSimple(d) {
-    const { species, intrinsic, acquired, groups, pointEv, amrAb, vfAb } = d;
+  function renderReport(d) {
+    const { species, intrinsic, acquired, groups, evByGene, evByMut, pointEv, amrAb, vfAb } = d;
     const foundMuts = pointEv?.found || [];
     const mutEntries = groupPointFound(foundMuts);
     const vfHits = model.vfRan ? model.vf : [];
@@ -714,62 +681,66 @@ export function mountReport(el, ctx) {
       bodyHtml += '</div></div></details>';
     }
 
-    bodyHtml += '<p class="simple-hint">Click any gene for details, or toggle Nerd mode for full stats, tables, and logs.</p>';
+    bodyHtml += '<p class="simple-hint res-simple-only">Click any gene for details, or turn on Nerd mode for gene tables, diagnostics, alignments, and logs.</p>';
+    bodyHtml += renderNerdExtras(d);
     el.innerHTML = `<article class="report" aria-labelledby="rep-title">${renderReportHeader(d)}<div class="report-body simple-report">${bodyHtml}</div></article>`;
   }
 
-  function renderNerd(d) {
-    const { species, intrinsic, acquired, groups, evByGene, evByMut, pointEv } = d;
+  // Nerd-only diagnostics below the compact overview (revealed immediately when
+  // Nerd mode is toggled on, keeping the top overview identical and in place).
+  function renderNerdExtras(d) {
+    const { species, acquired, groups, evByGene, evByMut, pointEv } = d;
+    let html = '';
 
-    let bodyHtml = '';
-    if (model.amrRan.length) {
-      bodyHtml += '<section class="rep-sec"><h3 class="rep-sec-title">Resistance genes found</h3>';
-      if (!acquired.length) {
-        bodyHtml += `<p class="rep-empty">No acquired resistance genes were found with ${esc(model.amrRan.join(' and '))}.${intrinsic.size ? ` ${intrinsic.size === 1 ? 'One gene natural to the species is' : `${intrinsic.size} genes natural to the species are`} listed below.` : ''}</p>`;
-      } else {
-        bodyHtml += '<div class="rep-classes">';
-        for (const grp of groups) {
-          bodyHtml += `<div class="rep-class"><h4 class="rep-class-name">${esc(grp.g.label)}</h4><div class="rep-genes">`;
-          for (const item of grp.items) bodyHtml += geneRow(grp, item, species, evByGene.get(item.e));
-          bodyHtml += '</div></div>';
-        }
-        bodyHtml += '</div>';
+    const cabNote = cabbageStatus(species, evByGene, acquired.length > 0);
+    if (cabNote) html += cabNote;
+
+    if (pointEv) {
+      const extraMuts = [
+        ...(pointEv.otherChanges || []).map(m => ({ m, tag: 'not in table', note: `PointFinder lists ${listedAt(m)} here` })),
+        ...(pointEv.needs || []).map(m => ({ m, tag: 'alone', note: `counted only with ${m.requires}` })),
+        ...(pointEv.minority || []).map(m => ({ m, tag: `${Math.round(100 * m.share)}% of reads`, note: mutationDrugs(m) })),
+        ...(pointEv.caution || []).map(m => ({ m, tag: 'use with caution', note: mutationDrugs(m) })),
+      ];
+      let pfBody = '';
+      const now = st.species ? pointfinderSpecies(st.species) : pointEv.species;
+      if (now !== pointEv.species) {
+        pfBody += `<p class="rep-note rep-warn">PointFinder ran for <i>${esc(shortSpecies(pointEv.label))}</i>.${now ? ` Run again to check <i>${esc(st.species)}</i>.` : ''}</p>`;
       }
-      bodyHtml += cabbageStatus(species, evByGene, acquired.length > 0);
-      bodyHtml += '</section>';
-      bodyHtml += pointSection(species, evByMut);
+      if (extraMuts.length) {
+        pfBody += '<div class="simple-list">' + extraMuts.map(({ m, tag, note }) =>
+          `<button type="button" class="simple-row gene-btn" data-sec="${model.point.section}" data-template="${esc(m.template)}">`
+          + `<span class="simple-row-main"><span class="simple-row-top"><span class="simple-gene">${esc(mutationLabel(m))}</span><span class="rep-tag rep-tag-muted">${esc(tag)}</span></span>`
+          + `<span class="simple-sub">${esc(note)}</span></span>`
+          + `<span class="simple-metrics simple-metrics-point"><span class="ab-val">${esc(fmtN(m.depth))}×</span></span>${ROW_CHEV}</button>`
+        ).join('') + '</div>';
+      }
+      pfBody += `<p class="rep-caveat">${unreadText(pointEv)}</p>`;
+      html += `<section class="rep-sec"><h3 class="rep-sec-title">PointFinder coverage &amp; notes</h3>${pfBody}</section>`;
+    }
 
+    if (model.amrRan.length) {
       const found = new Set(groups.map(g => g.g.key));
       const missing = CLASS_GROUPS.filter(g => !found.has(g.key));
       const byMutation = [...new Set((pointEv?.found || []).flatMap(m => m.classes.map(t => classGroup(t))).filter(g => missing.includes(g)))];
-      bodyHtml += `<section class="rep-sec"><h3 class="rep-sec-title">${acquired.length ? 'No acquired resistance gene found for' : 'Classes checked'}</h3>
-        <p class="rep-none">${missing.map(g => esc(g.hint ? `${g.label} (${g.hint})` : g.label)).join(' · ')}</p>
-        ${byMutation.length ? `<p class="rep-caveat">${esc(cap1(andWords(byMutation.map(g => g.label.toLowerCase()))))} ${byMutation.length === 1 ? 'has' : 'have'} point mutations, above.</p>` : ''}
-        <p class="rep-caveat">${esc(chromosomalCaveat())}</p>
-      </section>`;
-
-      if (intrinsic.size) bodyHtml += intrinsicSection(intrinsic, species);
-      if (model.partial.length) bodyHtml += partialSection();
-      if (model.otherCard.length) bodyHtml += otherCardSection();
-    } else if (model.amrFailed) {
-      bodyHtml += '<section class="rep-sec"><h3 class="rep-sec-title">Resistance genes</h3><p class="rep-empty">The resistance database run failed. Open the Run log below for details.</p></section>';
-      bodyHtml += pointSection(species, evByMut);
-    } else {
-      bodyHtml += '<section class="rep-sec"><p class="rep-empty">Resistance genes were not screened: select ResFinder or CARD on the input page to include them.</p></section>';
-      bodyHtml += pointSection(species, evByMut);
-      if (model.partial.length) bodyHtml += partialSection();
+      html += `<section class="rep-sec"><h3 class="rep-sec-title">${acquired.length ? 'No acquired resistance gene found for' : 'Classes checked'}</h3>`
+        + `<p class="rep-none">${missing.map(g => esc(g.hint ? `${g.label} (${g.hint})` : g.label)).join(' · ')}</p>`
+        + `${byMutation.length ? `<p class="rep-caveat">${esc(cap1(andWords(byMutation.map(g => g.label.toLowerCase()))))} ${byMutation.length === 1 ? 'has' : 'have'} point mutations, above.</p>` : ''}`
+        + `<p class="rep-caveat">${esc(chromosomalCaveat())}</p></section>`;
     }
 
-    bodyHtml += virulenceSection();
-    bodyHtml += footer(evByGene.size > 0 || evByMut.size > 0);
-
-    el.innerHTML = `<article class="report" aria-labelledby="rep-title">${renderReportHeader(d)}<div class="report-body">${bodyHtml}</div></article>`;
+    html += footer(evByGene.size > 0 || evByMut.size > 0);
+    return `<div class="rep-nerd-extra res-nerd-only">${html}</div>`;
   }
 
   // Gene-level summary for the in-window gene detail view (display name,
-  // drug classes, CABBAGE tested-resistance text, and genomic context summary).
+  // drug classes, CABBAGE tested-resistance text + full rows, and genomic context).
   function getGeneInfo(section, template) {
     const d = computeDerived();
+    const stdLabel = STANDARDS[st.standard]?.label || st.standard;
+    const hitAbundance = (h) => (h && (h.fpkm != null || h.frags != null || h.depth != null)
+      ? { depth: h.depth, fpkm: h.fpkm, rpm: h.rpm, frags: h.frags, bpTotal: h.bpTotal, readCount: h.readCount, totalFragments: h.totalFragments, rel: null, clr: null }
+      : null);
     if (model.point && model.point.section === section && model.point.ev) {
       const ev = model.point.ev;
       const g = ev.genes.find(x => x.template === template);
@@ -777,6 +748,7 @@ export function mountReport(el, ctx) {
       const foundOn = ev.found.filter(on);
       const otherOn = (ev.otherChanges || []).filter(on);
       const cabbageHtml = [];
+      const cabbageEntries = [];
       if (d.species) {
         const seen = new Set();
         for (const m of [...foundOn, ...otherOn]) {
@@ -784,11 +756,12 @@ export function mountReport(el, ctx) {
           if (cab && cab.rows.length && !seen.has(cab.symbol)) {
             seen.add(cab.symbol);
             cabbageHtml.push(evidenceText(d.species, cab, cab.rows));
+            cabbageEntries.push({ symbol: cab.symbol, rows: cab.rows });
           }
         }
       }
       const displayName = foundOn.length === 1 ? mutationLabel(foundOn[0]) : (g?.gene || template);
-      return { kind: 'point', displayName, species: d.species, cabbageHtml };
+      return { kind: 'point', displayName, species: d.species, cabbageStandard: stdLabel, cabbageHtml, cabbageEntries };
     }
     for (const e of model.genes.values()) {
       const hit = e.hits.find(h => h.section === section && h.template === template)
@@ -796,6 +769,7 @@ export function mountReport(el, ctx) {
       if (!hit) continue;
       const ev = d.evByGene.get(e);
       const cabbageHtml = (d.species && ev && ev.rows.length) ? [evidenceText(d.species, ev, ev.rows)] : [];
+      const cabbageEntries = (d.species && ev && ev.rows.length) ? [{ symbol: ev.symbol, rows: ev.rows }] : [];
       const gCtx = lookupGeneContext(st.context, e.best.db, e.best.template);
       const ctxSummary = gCtx ? describeGeneContext(gCtx, st.context?.idToMeta) : null;
       const seenCls = new Map();
@@ -811,12 +785,15 @@ export function mountReport(el, ctx) {
       return {
         kind: 'gene',
         displayName: e.gene,
+        species: d.species,
+        cabbageStandard: stdLabel,
         tag: e.tag || null,
         intrinsicNote: d.intrinsic.get(e) || null,
         drugGroups,
         cabbageHtml,
+        cabbageEntries,
         ctxSummary,
-        abundance: d.amrAb.byItem.get(e) || (e.best.fpkm != null ? { depth: e.best.depth, fpkm: e.best.fpkm, rel: null, clr: null } : null),
+        abundance: d.amrAb.byItem.get(e) || hitAbundance(e.best),
         mergedDbs: [...new Set(e.hits.map(h => h.dbLabel))],
       };
     }
@@ -827,14 +804,14 @@ export function mountReport(el, ctx) {
         displayName: partialHit.name,
         tag: partialHit.by === 'stop' ? 'stop codon' : partialHit.by === 'frameshift' ? 'frameshift' : 'partial',
         partialSummary: fmtPartial(partialHit),
-        abundance: partialHit.fpkm != null ? { depth: partialHit.depth, fpkm: partialHit.fpkm, rel: null, clr: null } : null,
+        abundance: hitAbundance(partialHit),
       };
     }
     const otherHit = [...model.vf, ...model.otherCard].find(h => h.section === section && h.template === template);
     return {
       kind: 'hit',
       displayName: otherHit?.name || template,
-      abundance: (otherHit && d.vfAb.byItem.get(otherHit)) || (otherHit?.fpkm != null ? { depth: otherHit.depth, fpkm: otherHit.fpkm, rel: null, clr: null } : null),
+      abundance: (otherHit && d.vfAb.byItem.get(otherHit)) || hitAbundance(otherHit),
     };
   }
 
@@ -857,10 +834,6 @@ export function mountReport(el, ctx) {
     return `Resistance can still come from chromosomal mutations, which were not checked${now ? ' (select PointFinder on the input page)' : ''}, or be intrinsic to the species.`;
   }
 
-  function mutBtn(m) {
-    return `<button type="button" class="gene-btn" data-sec="${model.point.section}" data-template="${esc(m.template)}" title="Open the gene viewer">${esc(mutationLabel(m))}</button>`;
-  }
-
   // "Quinolones: nalidixic acid, ciprofloxacin", from PointFinder's row.
   function mutationDrugs(m) {
     const labels = [...new Set(m.classes.map(t => classGroup(t).label))];
@@ -869,107 +842,6 @@ export function mountReport(el, ctx) {
     const cls = labels.length ? andWords(labels.map((l, i) => (i ? l.toLowerCase() : l))) : '';
     if (drugs) return cls ? `${cls}: ${drugs}` : cap1(drugs);
     return cls ? `${cls}: no antibiotic listed for this mutation` : 'No antibiotic listed for this mutation';
-  }
-
-  // Point mutations: PointFinder's table for the species given at the run,
-  // read from the reads (pointfinder.js). Each mutation found comes with its
-  // antibiotics, PointFinder's notes and, when the species is in CABBAGE,
-  // the rates of isolates with the same mutation. Then the mutations
-  // PointFinder counts only with another, those in some of the reads, and
-  // the positions that could not be read.
-  function pointSection(species, evByMut) {
-    const p = model.point;
-    if (!p) return '';
-    if (p.failed) {
-      return `<section class="rep-sec"><h3 class="rep-sec-title">Point mutations</h3><p class="rep-empty">The PointFinder run failed${p.error ? ` (${esc(p.error)})` : ''}. Open the Run log below for details.</p></section>`;
-    }
-    const ev = p.ev;
-    const sp = `<i>${esc(shortSpecies(ev.label))}</i>`;
-    let html = `<section class="rep-sec"><h3 class="rep-sec-title">${ev.found.length ? 'Point mutations found' : 'Point mutations'}</h3>`;
-    const now = st.species ? pointfinderSpecies(st.species) : ev.species;
-    if (now !== ev.species) {
-      html += `<p class="rep-note rep-warn">These are from PointFinder’s table for ${sp}, the species given when the run started. ${now ? `Run again to check the mutations of <i>${esc(st.species)}</i>.` : `PointFinder has no table for <i>${esc(st.species)}</i>.`}</p>`;
-    }
-    const sm = ev.speciesMatch;
-    if (sm.total && sm.matched < sm.total / 2) {
-      html += `<p class="rep-note rep-warn">Only ${sm.matched} of the ${sm.total} ${sp} genes PointFinder holds are in the reads, so the sample may not be ${sp}, or hold too little of it. Mutations are only read on genes that are there.</p>`;
-    }
-    if (!ev.found.length) {
-      html += `<p class="rep-empty">None of the mutations in PointFinder’s table for ${sp} was found.</p>`;
-    } else {
-      // A set PointFinder lists as acting together is one entry.
-      const entries = [];
-      const sets = new Map();
-      for (const m of ev.found) {
-        const k = m.together ? `${m.template}|${m.together.note}` : null;
-        if (k && sets.has(k)) { sets.get(k).push(m); continue; }
-        const e = [m];
-        if (k) sets.set(k, e);
-        entries.push(e);
-      }
-      html += '<div class="rep-genes">';
-      for (const e of entries) {
-        const m = e[0];
-        const cab = e.map(x => evByMut.get(x)).find(Boolean);
-        let id, meta, notes = m.notes;
-        if (e.length > 1) {
-          const t = m.together;
-          id = `<button type="button" class="gene-btn" data-sec="${model.point.section}" data-template="${esc(m.template)}" title="Open the gene viewer">${esc(`${m.gene} (${e.length} mutations)`)}</button>`;
-          meta = `${e.map(x => x.protein || x.name).join(', ')} · ${e.length === t.size ? `all ${t.size}` : `${e.length} of the ${t.size}`} PointFinder lists together · ${fmtN(Math.min(...e.map(x => x.depth)))}–${fmtN(Math.max(...e.map(x => x.depth)))}× depth · PointFinder`;
-        } else {
-          id = mutBtn(m);
-          meta = [m.codon ? m.codon.toUpperCase() : null, `${fmtN(m.depth)}× depth`,
-            m.share != null && m.share < 0.95 ? `in ${Math.round(100 * m.share)}% of reads` : null, 'PointFinder'].filter(Boolean).join(' · ');
-        }
-        html += `
-      <div class="rep-gene">
-        <div class="rep-gene-id">${id}</div>
-        <div class="rep-gene-info">
-          <p class="rep-drugs">${esc(mutationDrugs(m))}</p>
-          <p class="rep-meta">${esc(meta)}</p>
-          ${cab ? `<p class="rep-evidence">${evidenceText(species, cab, cab.rows)}</p>` : ''}
-          ${notes.map(n => `<p class="rep-note">PointFinder note: ${esc(n)}</p>`).join('')}
-        </div>
-      </div>`;
-      }
-      html += '</div>';
-      html += pointCabbageStatus(species, evByMut, ev.found);
-    }
-    if (ev.otherChanges?.length) {
-      html += `<p class="rep-caveat">Other changes at positions in PointFinder’s table, which its table does not hold: their effect is not curated there. They are not counted above.</p>
-        <div class="rep-genes">${ev.otherChanges.map(m => {
-          const cab = evByMut.get(m);
-          const listed = `PointFinder lists ${listedAt(m)} here${m.antibiotics.length ? ` (${m.antibiotics.join(', ').toLowerCase()})` : ''}`;
-          return `
-      <div class="rep-gene">
-        <div class="rep-gene-id">${mutBtn(m)}<span class="rep-tag rep-tag-muted">not in the table</span></div>
-        <div class="rep-gene-info">
-          <p class="rep-meta">${esc(`${listed} · ${fmtN(m.depth)}× depth`)}</p>
-          ${cab ? `<p class="rep-evidence">${evidenceText(species, cab, cab.rows)}</p>` : ''}
-        </div>
-      </div>`;
-        }).join('')}</div>`;
-    }
-    if (ev.needs.length) {
-      html += `<p class="rep-caveat">PointFinder counts these only together with another mutation, which the reads do not show. Alone, their effect is unknown or smaller.</p>
-        <div class="rep-partials">${ev.needs.map(m => `<p class="rep-partial">${mutBtn(m)}<span class="rep-tag rep-tag-muted">alone</span><span class="rep-meta">${esc(`counted with ${m.requires} · ${fmtN(m.depth)}× depth`)}</span></p>`).join('')}</div>`;
-    }
-    if (ev.minority.length) {
-      const rna = ev.minority.some(m => m.region === 'rna');
-      html += `<p class="rep-caveat">In some of the reads only.${rna ? ' The rRNA genes have several copies in the genome: a share like this is likely some of the copies, and resistance can need most of them changed.' : ''} A share can also mean a mixed sample.</p>
-        <div class="rep-partials">${ev.minority.map(m => `<p class="rep-partial">${mutBtn(m)}<span class="rep-tag rep-tag-muted">${Math.round(100 * m.share)}% of reads</span><span class="rep-meta">${esc(`${mutationDrugs(m)} · ${fmtN(m.depth)}× depth`)}</span></p>`).join('')}</div>`;
-    }
-    if (ev.caution.length) {
-      html += `<p class="rep-caveat">PointFinder lists these changes as under development, and AMRFinderPlus does not curate them, so their link to resistance is not established; many are differences between lineages. They are not counted above.</p>
-        <div class="rep-partials">${ev.caution.map(m => `<p class="rep-partial">${mutBtn(m)}<span class="rep-tag rep-tag-muted">use with caution</span><span class="rep-meta">${esc(`${mutationDrugs(m)} · ${fmtN(m.depth)}× depth`)}</span></p>`).join('')}</div>`;
-    }
-    html += `<p class="rep-caveat">${unreadText(ev)}</p>`;
-    return html + '</section>';
-  }
-
-  function pointCabbageStatus(species, evByMut, found) {
-    if (!st.species || st.loading || st.assocErr || !species || evByMut.size) return '';
-    return `<p class="rep-cabbage-note">${esc(`CABBAGE has fewer than ${st.assoc.minN} tested ${species} isolates with ${found.length === 1 ? 'this mutation' : 'these mutations'}.`)}</p>`;
   }
 
   // "62 of the 70 positions … could be read. Not read: gyrB (the gene is not
@@ -1004,78 +876,6 @@ export function mountReport(el, ctx) {
     return `<span class="rep-tag${toneCls}" title="${esc(tip)}">${esc(cls.badge)}</span>`;
   }
 
-  function geneRow(grp, item, species, ev) {
-    const e = item.e;
-    const drugs = antibioticPhrase(grp.g.key, item.abs);
-    const drugTxt = drugs
-      ? cap1(drugs) + (e.spectrumKnown ? '' : ' (not all antibiotics are listed for this allele)')
-      : 'Antibiotics not listed for this allele';
-    // Without the reads' evidence (no depth matrix), beta-lactams keep the
-    // plain closest-allele note.
-    const closest = !e.best.call?.evidence && grp.g.key === 'beta-lactam' && e.best.identity != null && e.best.identity < 100
-      ? `<p class="rep-note">Closest known allele (${e.best.identity.toFixed(1)}% identity). The spectrum of the allele in this sample may differ.</p>` : '';
-    const rows = ev ? rowsForGroup(ev.rows, grp, item) : [];
-    const gCtx = item.first ? lookupGeneContext(st.context, e.best.db, e.best.template) : null;
-    const ctxSummary = gCtx ? describeGeneContext(gCtx, st.context?.idToMeta) : null;
-    return `
-      <div class="rep-gene">
-        <div class="rep-gene-id">${geneBtn(e.best, e.gene)}${e.tag ? `<span class="rep-tag">${esc(e.tag)}</span>` : ''}${ctxBadgeHtml(ctxSummary)}${ctxSummary?.multiContext ? '<span class="rep-tag" title="Multiple distinct certified flanking contexts in this sample">multi-context</span>' : ''}${e.warnings.length ? '<span class="rep-tag rep-tag-warn">check alignment</span>' : ''}</div>
-        <div class="rep-gene-info">
-          <p class="rep-drugs">${esc(drugTxt)}</p>
-          ${item.first ? `<p class="rep-meta">${esc(hitMeta(e))}</p>` : ''}
-          ${ctxSummary ? `<p class="rep-context">${esc(ctxSummary.text)}</p>` : ''}
-          ${item.first ? evidenceHtml(e) : ''}
-          ${rows.length ? `<p class="rep-evidence">${evidenceText(species, ev, rows)}</p>` : ''}
-          ${e.notes.map(n => `<p class="rep-note">ResFinder note: ${esc(n)}</p>`).join('')}
-          ${item.first ? closest : ''}
-        </div>
-      </div>`;
-  }
-
-  // Genes ResFinder marks "Natural in" or "Chromosomal in" the sample's
-  // species: shown with their antibiotics and caveats, outside the classes.
-  function intrinsicSection(intrinsic, species) {
-    const name = species || st.species;
-    let html = `<section class="rep-sec"><h3 class="rep-sec-title">Genes natural to <i>${esc(shortSpecies(name))}</i></h3>
-      <p class="rep-caveat">ResFinder lists these as part of the species' own genome, so they are not counted as acquired resistance above. They can still matter: read each note.</p>
-      <div class="rep-genes">`;
-    const entries = [...intrinsic.keys()].sort((a, b) => a.gene.localeCompare(b.gene, 'en', { sensitivity: 'base' }));
-    for (const e of entries) {
-      const groupsOf = [...new Set(e.classes.map(t => classGroup(t).key))];
-      const drugs = groupsOf.map(key => antibioticPhrase(key, e.antibiotics)).filter(Boolean).join('; ');
-      const drugTxt = drugs ? cap1(drugs) : 'Antibiotics not listed for this allele';
-      const gCtx = lookupGeneContext(st.context, e.best.db, e.best.template);
-      const ctxSummary = gCtx ? describeGeneContext(gCtx, st.context?.idToMeta) : null;
-      html += `
-      <div class="rep-gene">
-        <div class="rep-gene-id">${geneBtn(e.best, e.gene)}<span class="rep-tag rep-tag-muted">intrinsic</span>${ctxBadgeHtml(ctxSummary)}${ctxSummary?.multiContext ? '<span class="rep-tag" title="Multiple distinct certified flanking contexts in this sample">multi-context</span>' : ''}</div>
-        <div class="rep-gene-info">
-          <p class="rep-drugs">${esc(drugTxt)}</p>
-          <p class="rep-meta">${esc(hitMeta(e))}</p>
-          ${ctxSummary ? `<p class="rep-context">${esc(ctxSummary.text)}</p>` : ''}
-          ${evidenceHtml(e)}
-          ${e.notes.map(n => `<p class="rep-note">ResFinder note: ${esc(n)}</p>`).join('')}
-        </div>
-      </div>`;
-    }
-    return html + '</div></section>';
-  }
-
-  // Hits that pass the identity threshold but cover less of the gene than
-  // the coverage threshold asks, align well over part of it only, or whose
-  // protein a stop codon or frameshift cuts short.
-  function partialSection() {
-    const hits = model.partial.slice().sort((a, b) => (b.coverage ?? 0) - (a.coverage ?? 0) || a.name.localeCompare(b.name));
-    const shown = hits.slice(0, 15);
-    const more = hits.length > shown.length ? `<p class="rep-caveat">${hits.length - shown.length} more in the gene tables.</p>` : '';
-    const tag = (h) => (h.by === 'stop' ? 'stop codon' : h.by === 'frameshift' ? 'frameshift' : 'partial');
-    return `<section class="rep-sec"><h3 class="rep-sec-title">Partial genes</h3>
-      <p class="rep-caveat">Hits that reach the identity threshold over part of a gene only, and genes whose protein a stop codon or a frameshift cuts short. A gene can be partial because it is truncated or interrupted in this sample, because coverage is thin, or because only part of it is shared with a related gene. Where the reads are deep enough, the line says which part is missing. They are not counted above.</p>
-      <div class="rep-partials">${shown.map(h => `<p class="rep-partial">${geneBtn(h, h.name)}<span class="rep-tag rep-tag-muted">${tag(h)}</span><span class="rep-meta">${esc(fmtPartial(h))}</span></p>`).join('')}</div>
-      ${more}
-    </section>`;
-  }
-
   function cabbageStatus(species, evByGene, anyAcquired) {
     if (!anyAcquired) return '';
     let text = '';
@@ -1085,51 +885,6 @@ export function mountReport(el, ctx) {
     else if (!species) text = `CABBAGE has no data for “${st.species}”. It covers ${st.assoc.species.length} species, listed in the species box.`;
     else if (!evByGene.size) text = `CABBAGE has fewer than ${st.assoc.minN} tested ${species} isolates carrying these genes.`;
     return text ? `<p class="rep-cabbage-note">${esc(text)}</p>` : '';
-  }
-
-  function otherCardSection() {
-    const hits = model.otherCard.slice().sort((a, b) => a.name.localeCompare(b.name));
-    const shown = hits.slice(0, 12).map(h => geneBtn(h, h.name)).join(', ');
-    const more = hits.length > 12 ? ` and ${hits.length - 12} more in the CARD table` : '';
-    return `<section class="rep-sec"><h3 class="rep-sec-title">Other CARD matches</h3>
-      <p class="rep-other">${shown}${esc(more)}</p>
-      <p class="rep-caveat">ResFinder has no drug class for these genes. Many are efflux pumps, regulators or genes found in most isolates of a species, so their presence alone does not mean resistance. Each gene's CARD entry is linked in the gene viewer.</p>
-    </section>`;
-  }
-
-  function virulenceSection() {
-    if (model.vfFailed) {
-      return '<section class="rep-sec"><h3 class="rep-sec-title">Virulence factors</h3><p class="rep-empty">The VFDB run failed. Open the Run log below for details.</p></section>';
-    }
-    if (!model.vfRan) {
-      return model.amrRan.length
-        ? '<section class="rep-sec"><h3 class="rep-sec-title">Virulence factors</h3><p class="rep-empty">Not screened. Select VFDB on the input page to include virulence factors.</p></section>'
-        : '';
-    }
-    if (!model.vf.length) {
-      return '<section class="rep-sec"><h3 class="rep-sec-title">Virulence factors</h3><p class="rep-empty">No virulence factors were found with VFDB.</p></section>';
-    }
-    const cats = new Map();
-    for (const h of model.vf) {
-      const cat = h.vf?.category || 'Other';
-      const factor = h.vf?.factor || h.name;
-      if (!cats.has(cat)) cats.set(cat, new Map());
-      const f = cats.get(cat);
-      if (!f.has(factor)) f.set(factor, []);
-      if (!f.get(factor).some(x => x.name === h.name)) f.get(factor).push(h);
-    }
-    const rank = (c) => { const i = VF_ORDER.indexOf(c); return i < 0 ? VF_ORDER.length : i; };
-    const ordered = [...cats.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]));
-    let html = '<section class="rep-sec"><h3 class="rep-sec-title">Virulence factors</h3><div class="rep-vf">';
-    for (const [cat, factors] of ordered) {
-      const items = [...factors.entries()].map(([factor, hits]) => {
-        const shown = hits.slice(0, 6).map(h => geneBtn(h, h.name)).join(', ');
-        const more = hits.length > 6 ? `, +${hits.length - 6} more` : '';
-        return `<span class="rep-factor">${esc(factor)} (${shown}${more})</span>`;
-      });
-      html += `<div class="rep-vf-row"><h4 class="rep-vf-cat">${esc(cat)}</h4><p class="rep-vf-list">${items.join('<span class="rep-sep"> · </span>')}</p></div>`;
-    }
-    return html + '</div></section>';
   }
 
   function footer(withCabbage) {

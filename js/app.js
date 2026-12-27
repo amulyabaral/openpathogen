@@ -6,7 +6,8 @@ import { fetchAssetWithProgress } from './assets.js';
 import { lookupRun } from './fetch-run.js';
 import { loadAssociations, resolveSpecies } from './cabbage.js';
 import { describeHit, describeFunction, cardAroUrl } from './genes.js';
-import { mountReport, DB_NAMES } from './report.js';
+import { mountReport, DB_NAMES, computeAbundance, fmtRel, fmtFpkm, fmtClr } from './report.js';
+import { mapstatOf } from './evidence.js';
 import { ENGINE, WASM32_INPUT_WARN_BYTES } from './engine.js';
 import {
   runComprehensive, setFastpLog, summariseQc, qcVerdict, fmtPct, hostSummary, COMPREHENSIVE_DBS,
@@ -2382,13 +2383,15 @@ function bindTemplateViewer(area, sectionIndex, result) {
 }
 
 // A PointFinder gene for the viewer: its listed positions, how many were
-// read, and the mutations on it (on any copy, for an rRNA gene).
+// read, the mutations on it (on any copy, for an rRNA gene), and every
+// curated position call on it (shown in Nerd mode's Positions tab).
 function pointGene(ev, template) {
   const g = ev?.genes.find(x => x.template === template);
   if (!g) return null;
   const on = (m) => (g.rna ? m.locus === g.locus : m.template === template);
   const mutations = [...ev.found, ...ev.needs, ...ev.minority, ...ev.caution, ...ev.otherChanges].filter(on);
-  return { rows: g.rows, determined: g.determined, rna: g.rna, mutations };
+  const calls = (ev.calls || []).filter(c => (g.rna ? c.row.locus === g.locus : c.row.template === template));
+  return { rows: g.rows, determined: g.determined, rna: g.rna, mutations, calls };
 }
 
 // The PointFinder table: one row per gene of the species, with how many of
@@ -2500,12 +2503,32 @@ function refreshTableContextBadges(area, context) {
 
 function renderResTable(called, partial, result, context = null) {
   const db = result.database;
+  const ms = mapstatOf(result);
+  const hitFpkm = (h) => {
+    if (!(ms.totalFragments > 0)) return null;
+    const len = parseFloat(h.row?.Template_length) || h.evidence?.n || 0;
+    if (!(len > 0)) return null;
+    const members = h.members?.length ? h.members.map(x => x.template) : [h.row.Template];
+    let frags = 0;
+    for (const t of members) {
+      const mr = ms.rows.get(String(t).trim());
+      if (mr) frags += Number(mr.fragmentCountAln ?? mr.fragmentCount) || 0;
+    }
+    return (frags * 1e9) / (len * ms.totalFragments);
+  };
+  const fpkmMap = new Map([...called, ...partial].map(h => [h, hitFpkm(h)]));
+  const ab = computeAbundance(called, h => ({ depth: h.numbers?.depth, fpkm: fpkmMap.get(h) }));
+  const showFpkm = ab.hasFpkm || [...fpkmMap.values()].some(v => v != null);
+
   const cols = [
-    { key: 'gene', label: 'Gene', width: 170 },
-    { key: 'fn', label: db === 'vfdb_core' ? 'Virulence factor' : 'Drug class and antibiotics' },
-    { key: 'id', label: 'Identity', width: 96, title: 'Identical bases over the aligned part of the gene (KMA Query_Identity)' },
-    { key: 'cov', label: 'Coverage', width: 104, title: 'Aligned part of the gene over its full length (KMA Template_Coverage)' },
-    { key: 'depth', label: 'Depth', width: 84 },
+    { key: 'gene', label: 'Gene', width: 146 },
+    { key: 'fn', label: db === 'vfdb_core' ? 'Virulence factor' : 'Class & antibiotics' },
+    { key: 'id', label: 'Id', width: 60, title: 'Identical bases over the aligned part of the gene (KMA Query_Identity)' },
+    { key: 'cov', label: 'Cov', width: 62, title: 'Aligned part of the gene over its full length (KMA Template_Coverage)' },
+    { key: 'depth', label: 'Depth', width: 62 },
+    { key: 'rel', label: 'Rel. %', width: 64, title: 'Gene-length-adjusted relative abundance (% of called genes, TPM-equivalent)' },
+    ...(showFpkm ? [{ key: 'fpkm', label: 'FPKM', width: 62, title: 'Fragments per kilobase per million input fragments' }] : []),
+    { key: 'clr', label: 'CLR', width: 58, title: 'Centered log-ratio: ln(depth / geometric mean of called genes)' },
   ];
   let html = '<div class="table-wrap"><table class="res-table"><colgroup>';
   for (const c of cols) html += c.width ? `<col style="width:${c.width}px">` : '<col>';
@@ -2538,17 +2561,22 @@ function renderResTable(called, partial, result, context = null) {
       + ctxMark
       + (warnings.length ? ` <span class="rep-tag rep-tag-warn" title="${esc(warnings.join(' '))} Open the gene to see its reads.">check alignment</span>` : '');
     const n = h.numbers || {};
+    const mAb = status === 'called' ? ab.byItem.get(h) : null;
+    const fpkmVal = fpkmMap.get(h);
     const cells = {
       gene: [hit.name, `<button type="button" class="gv-link" title="${esc(row.Template + pooledFrom)}">${esc(hit.name)}</button>${marks}`],
       fn: [describeFunction(hit), fn],
       id: [n.identity, fmtNum(n.identity, 1, '%')],
       cov: [n.coverage, fmtNum(n.coverage, 1, '%')],
       depth: [n.depth, fmtNum(n.depth, 1, '×')],
+      rel: [mAb?.rel, mAb?.rel != null ? fmtRel(mAb.rel) : '—'],
+      fpkm: [fpkmVal, fpkmVal != null ? fmtFpkm(fpkmVal) : '—'],
+      clr: [mAb?.clr != null && !mAb.clrSingleton ? mAb.clr : null, mAb?.clr != null && !mAb.clrSingleton ? fmtClr(mAb.clr) : '—'],
     };
     html += `<tr data-template="${esc(row.Template || '')}"${status === 'partial' ? ' class="row-partial"' : ''}>`;
     for (const c of cols) {
       const [v, inner] = cells[c.key];
-      html += `<td data-k="${c.key}" data-v="${esc(v || '')}"${c.key === 'fn' ? ' class="fn"' : ''}>${inner}</td>`;
+      html += `<td data-k="${c.key}" data-v="${esc(v ?? '')}"${c.key === 'fn' ? ' class="fn"' : ''}>${inner}</td>`;
     }
     html += '</tr>';
   }

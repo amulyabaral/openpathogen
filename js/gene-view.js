@@ -9,10 +9,10 @@
  * gene is opened, so large runs don't pay the gunzip/parse cost until needed.
  */
 
-import { describeHit, cardAroUrl } from './genes.js';
+import { describeHit, cardAroUrl, alleleLabel } from './genes.js';
 import { indexAln, alignmentCheck, alignmentWarning } from './aln-check.js';
-import { matrixOf, depthOf } from './evidence.js';
-import { listedAt } from './pointfinder.js';
+import { matrixOf, depthOf, mapstatOf } from './evidence.js';
+import { listedAt, siteName } from './pointfinder.js';
 import { STOP_LABELS, PAIR_TIER_LABELS, fmtBp } from './argjacent.js';
 
 // ── Public entry point ──
@@ -44,9 +44,10 @@ export function renderGeneView(container, {
   const missing = ev?.missing?.map(g => g.extent) || [];
 
   const info = describeHit(template, result.database, row);
+  const ms = mapstatOf(result);
   return mountInWindow(container, {
-    template, row, gene, point, context, extras, info, dbLabel: result.dbLabel,
-    consensus, alnBlock, depth, variants, missing, pooled, nerdMode, onRequestNerdTab,
+    template, row, gene, point, context, extras, info, dbLabel: result.dbLabel, db: result.database,
+    ms, consensus, alnBlock, depth, variants, missing, pooled, nerdMode, onRequestNerdTab,
   });
 }
 
@@ -142,19 +143,100 @@ function ctxBadgeFromSummary(ctxSummary) {
   return `<span class="rep-tag${toneCls}">${esc(cls.badge)}</span>`;
 }
 
+const fmtInt = (n) => Number(n).toLocaleString('en-US');
+
+const CODON_TABLE = (() => {
+  const aa = 'FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG';
+  const map = new Map();
+  let i = 0;
+  for (const x of 'TCAG') for (const y of 'TCAG') for (const z of 'TCAG') map.set(x + y + z, aa[i++]);
+  return map;
+})();
+
+function translateDna(seq) {
+  const s = (seq || '').toUpperCase().replace(/[^ACGTN]/g, '');
+  let aa = '';
+  for (let i = 0; i + 2 < s.length; i += 3) {
+    const c = s.slice(i, i + 3);
+    aa += CODON_TABLE.get(c) || 'X';
+  }
+  return aa;
+}
+
+function gcPercent(seq) {
+  let gc = 0, atgc = 0;
+  for (let i = 0; i < seq.length; i++) {
+    const c = seq[i].toUpperCase();
+    if (c === 'G' || c === 'C') { gc++; atgc++; }
+    else if (c === 'A' || c === 'T') atgc++;
+  }
+  return atgc ? (100 * gc / atgc) : null;
+}
+
+function depthStats(depth) {
+  const n = depth.length;
+  if (!n) return null;
+  let sum = 0, cov1 = 0, cov10 = 0, cov30 = 0;
+  for (let i = 0; i < n; i++) {
+    const d = depth[i];
+    sum += d;
+    if (d >= 1) cov1++;
+    if (d >= 10) cov10++;
+    if (d >= 30) cov30++;
+  }
+  const mean = sum / n;
+  let varSum = 0;
+  for (let i = 0; i < n; i++) {
+    const diff = depth[i] - mean;
+    varSum += diff * diff;
+  }
+  const sd = Math.sqrt(varSum / n);
+  const sorted = Float64Array.from(depth).sort();
+  const q = (p) => sorted[Math.min(n - 1, Math.floor(p * (n - 1)))];
+  return {
+    n, min: sorted[0], q25: q(0.25), median: q(0.5), q75: q(0.75), max: sorted[n - 1],
+    mean, sd, cv: mean > 0 ? sd / mean : null,
+    breadth: (100 * cov1) / n, cov10: (100 * cov10) / n, cov30: (100 * cov30) / n,
+  };
+}
+
+function orfLabel(tr) {
+  if (!tr) return null;
+  if (tr.status === 'complete') {
+    if (tr.start) return `Alt start (${tr.start.length} aa)`;
+    return `Complete (${tr.codons} aa)`;
+  }
+  if (tr.status === 'premature_stop') {
+    return tr.cause === 'frameshift'
+      ? `Frameshift · stop @ ${tr.stopCodon}/${tr.codons}`
+      : `Stop @ aa ${tr.stopCodon}/${tr.codons}`;
+  }
+  if (tr.status === 'incomplete') return 'Incomplete ORF';
+  if (tr.status === 'na' && tr.reason === 'not a coding template') return 'Non-coding';
+  return null;
+}
+
 function mountInWindow(container, {
-  template, row, gene, point, context, extras, info, dbLabel,
-  consensus, alnBlock, depth, variants, missing = [], pooled = false,
+  template, row, gene, point, context, extras, info, dbLabel, db,
+  ms, consensus, alnBlock, depth, variants, missing = [], pooled = false,
   nerdMode = false, onRequestNerdTab = null,
 }) {
   const ctxSummarySpan = context ? certifiedSpanSummary(context) : null;
-  const meanDepth = depth.length ? depth.reduce((a, b) => a + b, 0) / depth.length : 0;
-  const maxDepth = arrMax(depth);
+  const dStats = depthStats(depth);
+  const meanDepth = dStats?.mean ?? 0;
+  const maxDepth = dStats?.max ?? 0;
   const displayName = extras?.displayName || info.name;
+  const mixedSites = gene?.evidence?.mixed?.sites || [];
+  const varBadgeCount = variants.length + mixedSites.length;
+  const pointCalls = point?.calls || [];
+  const msRow = ms?.rows?.get(String(template).trim()) || null;
+  const alnCheck = gene?.check || (alnBlock ? alignmentCheck(alnBlock) : null);
 
   let checkHtml = '';
   let hasWarn = false;
+  let hasSimpleCheck = false;
   if (point) {
+    hasSimpleCheck = true;
     checkHtml = `<p class="gv-check">PointFinder reads ${point.determined} of the ${point.rows} listed position${point.rows === 1 ? '' : 's'} of this gene${point.rna ? ', on the reads of all its copies together' : ''}.</p>`
       + (point.mutations.length
         ? point.mutations.map(m => `<p class="gv-check gv-check-warn">${esc(m.protein || m.name)}${m.codon ? ` (${esc(m.codon)})` : ''}: ${m.status === 'minority' ? `in ${Math.round(100 * m.share)}% of the reads` : m.status === 'needs' ? `found without ${esc(m.requires || 'the mutation PointFinder requires with it')}` : m.status === 'caution' ? 'found, but PointFinder lists it as under development and AMRFinderPlus does not curate it' : m.status === 'other' ? `a change at this codon that the table does not hold (it lists ${esc(listedAt(m))})` : 'found'}, ${m.depth}× depth. ${esc(m.antibiotics.join(', ') || 'No antibiotic listed')}.</p>`).join('')
@@ -162,17 +244,18 @@ function mountInWindow(container, {
   } else if (gene) {
     const ws = gene.warnings || [];
     hasWarn = ws.length > 0;
+    hasSimpleCheck = hasWarn;
     const alnLink = alnBlock ? ' <button type="button" class="gv-check-act" data-open-aln>View alignment</button>' : '';
     checkHtml = ws.length
       ? ws.map((w, idx) => `<p class="gv-check gv-check-warn">Alignment check: ${esc(w)}${idx === ws.length - 1 ? alnLink : ''}</p>`).join('')
       : `<p class="gv-check gv-nerd-only">Alignment check: no stretch of the gene is missing or below 85% identity${gene.evidence?.translation?.status === 'complete' ? ', and its protein is complete' : ''}.</p>`;
-    checkHtml += (gene.notes || []).map(n => `<p class="gv-check">${esc(n)}</p>`).join('');
+    checkHtml += (gene.notes || []).map(n => `<p class="gv-check gv-nerd-only">${esc(n)}</p>`).join('');
   } else {
-    const check = alignmentCheck(alnBlock);
-    const warning = alignmentWarning(check);
+    const warning = alignmentWarning(alnCheck);
     hasWarn = !!warning;
+    hasSimpleCheck = hasWarn;
     const alnLink = alnBlock ? ' <button type="button" class="gv-check-act" data-open-aln>View alignment</button>' : '';
-    checkHtml = !check ? ''
+    checkHtml = !alnCheck ? ''
       : warning ? `<p class="gv-check gv-check-warn">Alignment check: ${esc(warning)}${alnLink}</p>`
       : '<p class="gv-check gv-nerd-only">Alignment check: no stretch of the gene is missing or below 85% identity.</p>';
   }
@@ -208,12 +291,23 @@ function mountInWindow(container, {
         </div>`
       : '');
 
+  const nerdStatsHtml = renderNerdStats(row, gene, dStats, extras, msRow, ms?.totalFragments || 0);
+  const nerdDeepHtml = renderNerdOverviewSections({ template, row, gene, db, ms, msRow, extras });
+  const proteinSeq = consensus && consensus.length >= 9 && !point?.rna ? translateDna(consensus) : '';
+  const dnaGc = consensus ? gcPercent(consensus) : null;
+  const alnSummary = pooled
+    ? `Anchor template alignment (KMA .aln; pooled reads cover ${gene?.numbers?.coverage != null ? `${gene.numbers.coverage.toFixed(1)}%` : 'full gene'} across ${gene.members.length} alleles)`
+    : alnCheck
+      ? `Good windows: ${Math.round(100 * alnCheck.goodFraction)}% of gene at ${(100 * alnCheck.goodIdentity).toFixed(1)}% identity`
+      : 'Template vs consensus alignment (KMA .aln)';
+
   container.innerHTML = `
     <div class="gv-tabs" role="tablist">
       <button class="gv-tab active" type="button" role="tab" aria-selected="true" data-tab="overview">Overview</button>
       ${context ? `<button class="gv-tab" type="button" role="tab" aria-selected="false" data-tab="ctx">Context <span class="gv-count">${esc(ctxSummarySpan?.tabBadge || '0 bp')}</span></button>` : ''}
       <button class="gv-tab" type="button" role="tab" aria-selected="false" data-tab="cov">Coverage</button>
-      <button class="gv-tab" type="button" role="tab" aria-selected="false" data-tab="var">Variants <span class="gv-count">${variants.length}</span></button>
+      <button class="gv-tab gv-nerd-tab" type="button" role="tab" aria-selected="false" data-tab="var">Variants <span class="gv-count">${varBadgeCount}</span></button>
+      ${pointCalls.length ? `<button class="gv-tab gv-nerd-tab" type="button" role="tab" aria-selected="false" data-tab="pos">Positions <span class="gv-count">${point.determined}/${point.rows}</span></button>` : ''}
       <button class="gv-tab gv-nerd-tab" type="button" role="tab" aria-selected="false" data-tab="seq">Consensus</button>
       <button class="gv-tab gv-nerd-tab" type="button" role="tab" aria-selected="false" data-tab="aln">Alignment</button>
     </div>
@@ -221,38 +315,57 @@ function mountInWindow(container, {
       <div class="gv-panel gv-overview" data-panel="overview">
         <div class="gv-overview-head">
           <div class="gv-title-row"><h2 class="gv-title">${esc(displayName)}</h2>${tags}</div>
-          <div class="gv-sub">${esc(dbsLine)}<span class="gv-nerd-only"> · <span class="gv-template">${esc(template)}</span></span></div>
+          <div class="gv-sub">${esc(dbsLine)}<span class="gv-nerd-only"> · <span class="gv-template">${esc(template)}</span>${pooled ? ` · pooled from ${gene.members.length} sister alleles` : ''}</span></div>
         </div>
         <div class="gv-stats">${renderStats(row, gene, meanDepth, extras)}</div>
-        ${checkHtml ? `<div class="gv-checks">${checkHtml}</div>` : ''}
+        ${nerdStatsHtml ? `<div class="gv-stats gv-stats-nerd gv-nerd-only">${nerdStatsHtml}</div>` : ''}
+        ${checkHtml ? `<div class="gv-checks${hasSimpleCheck ? '' : ' gv-nerd-only'}">${checkHtml}</div>` : ''}
         ${renderAnnotation(info, extras)}
         ${cabbageHtml}
         ${ctxPreviewHtml}
+        ${nerdDeepHtml}
+        <p class="simple-hint gv-simple-only">Turn on Nerd mode for technical metrics, KMA output, variants, consensus, protein translation, and alignment.</p>
       </div>
       ${context ? `<div class="gv-panel" data-panel="ctx" hidden>${renderContextPanel(context, displayName, consensus, meanDepth)}</div>` : ''}
       <div class="gv-panel" data-panel="cov" hidden>
         ${depth.length
-          ? `<div class="gv-cov-meta">Length ${depth.length} bp · mean depth ${meanDepth.toFixed(1)}× · max ${maxDepth}×${pooled ? ` · reads of ${gene.members.length} alleles together` : ''}</div>
+          ? `<div class="gv-cov-head">
+               <div class="gv-cov-meta">Length ${fmtInt(depth.length)} bp · mean ${meanDepth.toFixed(1)}× · max ${fmtInt(maxDepth)}×${pooled ? ` · ${gene.members.length} pooled alleles` : ''}</div>
+               <div class="gv-cov-hover" aria-live="polite"></div>
+             </div>
              <canvas class="gv-cov"></canvas>
-             <div class="gv-legend"><span class="gv-lg-area"></span> depth <span class="gv-lg-mean"></span> mean <span class="gv-lg-var"></span> variant${missing.length ? ' <span class="gv-lg-miss"></span> missing' : ''}</div>`
+             <div class="gv-legend"><span class="gv-lg-area"></span> depth <span class="gv-lg-mean"></span> mean <span class="gv-lg-var"></span> variant${missing.length ? ' <span class="gv-lg-miss"></span> missing' : ''}</div>
+             ${renderCovNerdStats(dStats, gene?.evidence?.gaps || [])}`
           : '<p class="empty">No depth matrix available.</p>'}
       </div>
       <div class="gv-panel" data-panel="var" hidden>
-        ${renderVariants(variants)}
+        ${renderVariants(variants, gene?.evidence?.mixed || null)}
       </div>
+      ${pointCalls.length ? `<div class="gv-panel" data-panel="pos" hidden>${renderPointPositions(pointCalls)}</div>` : ''}
       <div class="gv-panel" data-panel="seq" hidden>
         ${consensus
-          ? `<div class="gv-seqtools"><span class="gv-hint">${pooled ? 'Consensus of the reads of all the alleles they were divided between. ' : ''}<span class="gv-lc">lowercase</span> = low-confidence base</span><button class="btn gv-copy" type="button">Copy FASTA</button></div>
-             <div class="gv-seq">${renderConsensus(consensus)}</div>`
+          ? `<div class="gv-seqtools">
+               <span class="gv-hint" data-seq-meta>${fmtInt(consensus.length)} bp${dnaGc != null ? ` · ${dnaGc.toFixed(1)}% GC` : ''}${pooled ? ' · pooled consensus' : ''} · <span class="gv-lc">lowercase</span> = low-confidence</span>
+               <div class="gv-seq-acts">
+                 ${proteinSeq ? '<div class="ab-seg" role="group" aria-label="Sequence mode"><button class="ab-seg-btn active" type="button" data-seq-mode="dna" aria-pressed="true">DNA</button><button class="ab-seg-btn" type="button" data-seq-mode="aa" aria-pressed="false">Protein</button></div>' : ''}
+                 <button class="btn gv-copy" type="button">Copy FASTA</button>
+               </div>
+             </div>
+             <div class="gv-seq" data-seq-panel="dna">${renderConsensus(consensus)}</div>
+             ${proteinSeq ? `<div class="gv-seq" data-seq-panel="aa" hidden>${renderProtein(proteinSeq)}</div>` : ''}`
           : '<p class="empty">No consensus sequence available.</p>'}
       </div>
       <div class="gv-panel" data-panel="aln" hidden>
-        ${alnBlock ? `<pre class="gv-aln">${esc(alnBlock)}</pre>` : '<p class="empty">No alignment available.</p>'}
+        ${alnBlock
+          ? `<div class="gv-seqtools"><span class="gv-hint">${esc(alnSummary)}</span><button class="btn gv-copy-aln" type="button">Copy alignment</button></div>
+             <pre class="gv-aln">${esc(alnBlock)}</pre>`
+          : '<p class="empty">No alignment available.</p>'}
       </div>
     </div>`;
 
   const bodyEl = container.querySelector('.gv-body');
   let activeTab = 'overview';
+  let seqMode = 'dna';
   let covDrawn = false;
   let resizeObs = null;
 
@@ -309,12 +422,49 @@ function mountInWindow(container, {
     });
   });
 
+  // DNA / Protein consensus switcher
+  const seqMeta = container.querySelector('[data-seq-meta]');
+  container.querySelectorAll('[data-seq-mode]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      seqMode = btn.dataset.seqMode;
+      container.querySelectorAll('[data-seq-mode]').forEach(b => {
+        const on = b.dataset.seqMode === seqMode;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', String(on));
+      });
+      const dnaEl = container.querySelector('[data-seq-panel="dna"]');
+      const aaEl = container.querySelector('[data-seq-panel="aa"]');
+      if (dnaEl) dnaEl.hidden = (seqMode !== 'dna');
+      if (aaEl) aaEl.hidden = (seqMode !== 'aa');
+      if (seqMeta) {
+        if (seqMode === 'aa') {
+          const hasTermStop = proteinSeq.endsWith('*');
+          const aaLen = hasTermStop ? proteinSeq.length - 1 : proteinSeq.length;
+          const internalStops = (proteinSeq.slice(0, hasTermStop ? -1 : proteinSeq.length).match(/\*/g) || []).length;
+          seqMeta.innerHTML = `${fmtInt(aaLen)} aa${hasTermStop ? ' + stop' : ''} (frame +1)${internalStops ? ` · <span class="gv-stop">${internalStops} internal stop${internalStops > 1 ? 's' : ''}</span>` : ''}`;
+        } else {
+          seqMeta.innerHTML = `${fmtInt(consensus.length)} bp${dnaGc != null ? ` · ${dnaGc.toFixed(1)}% GC` : ''}${pooled ? ' · pooled consensus' : ''} · <span class="gv-lc">lowercase</span> = low-confidence`;
+        }
+      }
+    });
+  });
+
   const copyBtn = container.querySelector('.gv-copy');
   if (copyBtn) copyBtn.addEventListener('click', () => {
-    const fasta = `>${template}\n${consensus.replace(/(.{60})/g, '$1\n')}\n`;
+    const seqOut = seqMode === 'aa' && proteinSeq ? proteinSeq : consensus;
+    const suffix = seqMode === 'aa' && proteinSeq ? ' [protein frame +1]' : '';
+    const fasta = `>${template}${suffix}\n${seqOut.replace(/(.{60})/g, '$1\n')}\n`;
     navigator.clipboard?.writeText(fasta).then(() => {
       copyBtn.textContent = 'Copied';
       setTimeout(() => { copyBtn.textContent = 'Copy FASTA'; }, 1200);
+    });
+  });
+
+  const copyAlnBtn = container.querySelector('.gv-copy-aln');
+  if (copyAlnBtn) copyAlnBtn.addEventListener('click', () => {
+    navigator.clipboard?.writeText(alnBlock + '\n').then(() => {
+      copyAlnBtn.textContent = 'Copied';
+      setTimeout(() => { copyAlnBtn.textContent = 'Copy alignment'; }, 1200);
     });
   });
 
@@ -322,7 +472,11 @@ function mountInWindow(container, {
 
   return {
     setNerdMode(on) {
-      if (!on && (activeTab === 'seq' || activeTab === 'aln')) activateTab('overview');
+      if (!on && (activeTab === 'var' || activeTab === 'pos' || activeTab === 'seq' || activeTab === 'aln')) {
+        activateTab('overview');
+      } else if (activeTab === 'cov') {
+        requestAnimationFrame(drawCovIfReady);
+      }
     },
     getActiveTab() {
       return activeTab;
@@ -335,30 +489,230 @@ function mountInWindow(container, {
   };
 }
 
-// Identity over the aligned part (Query_Identity, what the sliders use) and
-// over the whole template (Template_Identity, what ResFinder filters on),
-// or for reads pooled from sister alleles the pooled numbers; and how much
-// of the gene some read reaches. KMA's p-value is not shown: under -e 1.0
-// it is 1.0e-26 for every real hit and says nothing about any of them.
+// Core stats shown in both Simple and Nerd modes.
 function renderStats(row, gene, meanDepth, extras = null) {
   const items = [];
   const n = gene?.numbers;
   const qid = n ? n.identity : parseFloat(row.Query_Identity);
-  const tid = parseFloat(row.Template_Identity);
   const cov = n ? n.coverage : parseFloat(row.Template_Coverage);
-  if (qid != null && !isNaN(qid)) items.push(['Identity', qid.toFixed(1) + '%', false]);
-  if (cov != null && !isNaN(cov)) items.push(['Coverage', cov.toFixed(1) + '%', false]);
+  if (qid != null && !isNaN(qid)) items.push(['Identity', qid.toFixed(1) + '%']);
+  if (cov != null && !isNaN(cov)) items.push(['Coverage', cov.toFixed(1) + '%']);
   const d = n?.depth ?? (row.Depth ? parseFloat(row.Depth) : meanDepth);
-  if (d != null && !isNaN(d) && d) items.push(['Depth', d.toFixed(1) + '×', false]);
+  if (d != null && !isNaN(d) && d) items.push(['Depth', d.toFixed(1) + '×']);
   const ab = extras?.abundance;
-  if (ab?.rel != null) items.push(['Rel. abund.', ab.rel < 0.1 ? '<0.1%' : ab.rel.toFixed(1) + '%', false]);
-  if (ab?.fpkm != null) items.push(['FPKM', ab.fpkm >= 10000 ? (ab.fpkm / 1000).toFixed(1) + 'k' : ab.fpkm >= 100 ? Math.round(ab.fpkm).toLocaleString('en-US') : ab.fpkm.toFixed(1), false]);
-  if (ab?.clr != null && !ab.clrSingleton) items.push(['CLR', (ab.clr > 0.004 ? '+' : ab.clr < -0.004 ? '−' : '') + Math.abs(ab.clr).toFixed(2), false]);
-  if (row.Template_length) items.push(['Length', row.Template_length.trim() + ' bp', false]);
-  if (!isNaN(tid) && !gene?.pooled) items.push(['Template identity', tid.toFixed(1) + '%', true]);
+  if (ab?.rel != null) items.push(['Rel. abund.', ab.rel < 0.1 ? '<0.1%' : ab.rel.toFixed(1) + '%']);
+  if (ab?.fpkm != null) items.push(['FPKM', ab.fpkm >= 10000 ? (ab.fpkm / 1000).toFixed(1) + 'k' : ab.fpkm >= 100 ? Math.round(ab.fpkm).toLocaleString('en-US') : ab.fpkm.toFixed(1)]);
+  if (ab?.clr != null && !ab.clrSingleton) items.push(['CLR', (ab.clr > 0.004 ? '+' : ab.clr < -0.004 ? '−' : '') + Math.abs(ab.clr).toFixed(2)]);
+  if (row.Template_length) items.push(['Length', fmtInt(parseInt(row.Template_length, 10)) + ' bp']);
+  return items.map(([k, v]) => `<span class="gv-stat"><span class="gv-k">${esc(k)}</span><span class="gv-v">${esc(v)}</span></span>`).join('');
+}
+
+// Expanded technical metrics unlocked in Nerd mode directly beneath the core stats.
+function renderNerdStats(row, gene, dStats, extras, msRow, totalFragments) {
+  const items = [];
+  const tid = parseFloat(row.Template_Identity);
+  const qcov = parseFloat(row.Query_Coverage);
+  const score = parseFloat(row.Score);
+  const ab = extras?.abundance;
   const ev = gene?.evidence;
-  if (ev) items.push(['Reads reach', `${ev.covered.toLocaleString('en-US')} / ${ev.n.toLocaleString('en-US')} bp`, true]);
-  return items.map(([k, v, nerd]) => `<span class="gv-stat${nerd ? ' gv-nerd-only' : ''}"><span class="gv-k">${esc(k)}</span><span class="gv-v">${esc(v)}</span></span>`).join('');
+
+  if (!isNaN(tid) && !gene?.pooled) items.push(['Template id', tid.toFixed(1) + '%']);
+  if (!isNaN(qcov)) items.push(['Query cov', qcov.toFixed(1) + '%']);
+  const frags = ab?.frags ?? (msRow ? (Number(msRow.fragmentCountAln ?? msRow.fragmentCount) || 0) : null);
+  if (frags != null && frags > 0) items.push(['Fragments', fmtInt(frags)]);
+  const rpm = ab?.rpm ?? (totalFragments > 0 && frags != null ? (frags * 1e6) / totalFragments : null);
+  if (rpm != null) items.push(['RPM', rpm >= 100 ? fmtInt(Math.round(rpm)) : rpm.toFixed(1)]);
+  const bpTotal = ab?.bpTotal ?? (msRow ? (Number(msRow.bpTotal) || 0) : null);
+  if (bpTotal != null && bpTotal > 0) items.push(['Aligned bp', fmtInt(bpTotal)]);
+  if (dStats) items.push(['Med / Max', `${fmtInt(Math.round(dStats.median))}× / ${fmtInt(Math.round(dStats.max))}×`]);
+  if (dStats?.cv != null) items.push(['Depth CV', dStats.cv.toFixed(2)]);
+  if (ev?.readLength) items.push(['Mean read', `${Math.round(ev.readLength)} bp`]);
+  if (ev) items.push(['Reads reach', `${fmtInt(ev.covered)} / ${fmtInt(ev.n)} bp`]);
+  const orf = orfLabel(ev?.translation);
+  if (orf) items.push(['ORF', orf]);
+  if (ev?.mixed?.error != null) items.push(['Est. error', `${(ev.mixed.error * 100).toFixed(2)}%`]);
+  if (!isNaN(score)) items.push(['KMA score', fmtInt(Math.round(score))]);
+
+  return items.map(([k, v]) => `<span class="gv-stat"><span class="gv-k">${esc(k)}</span><span class="gv-v">${esc(v)}</span></span>`).join('');
+}
+
+// Nerd-only diagnostic panels unlocked inside Gene Detail Overview:
+// full CABBAGE AST breakdown, pooled sister & related alleles, closest allele
+// ties, uncovered gaps, and raw KMA .res / .mapstat fields.
+function renderNerdOverviewSections({ template, row, gene, db, ms, msRow, extras }) {
+  const parts = [];
+  const label = (t) => alleleLabel(t, db);
+
+  // 1. Full CABBAGE per-antibiotic AST breakdown (all tested antibiotics, not just top 4 prose)
+  if (extras?.cabbageEntries?.length) {
+    const sp = extras.species ? `<i>${esc(extras.species)}</i>` : '';
+    const std = extras.cabbageStandard ? ` · ${esc(extras.cabbageStandard)}` : '';
+    for (const entry of extras.cabbageEntries) {
+      const rowsHtml = entry.rows.map(r => {
+        const bg = r.background && r.background.n >= 20
+          ? `${(100 * r.background.r / r.background.n).toFixed(1)}% (${fmtInt(r.background.n)})`
+          : '—';
+        return `<tr><td>${esc(r.antibiotic)}</td><td>${fmtInt(r.n)}</td><td>${fmtInt(r.r)}</td><td>${fmtInt(r.i)}</td><td>${fmtInt(r.s)}</td>`
+          + `<td><b>${(100 * r.r / r.n).toFixed(1)}%</b></td><td class="muted">${bg}</td></tr>`;
+      }).join('');
+      parts.push(`<div class="gv-nerd-sec">
+        <h3 class="gv-nerd-h">CABBAGE AST breakdown · ${esc(entry.symbol)}${sp ? ` in ${sp}` : ''}${std}</h3>
+        <div class="table-wrap gv-vwrap"><table class="res-table gv-vtable"><thead><tr>
+          <th>Antibiotic</th><th>n</th><th>R</th><th>I</th><th>S</th><th>Resistant</th><th>Species bg</th>
+        </tr></thead><tbody>${rowsHtml}</tbody></table></div>
+      </div>`);
+    }
+  }
+
+  // 2. Pooled sister alleles & related second alleles
+  const members = gene?.members || [];
+  const related = gene?.related || [];
+  if (members.length > 1 || related.length > 0) {
+    let html = '';
+    if (members.length > 1) {
+      const mRows = members.map((m, idx) => {
+        const mr = ms?.rows?.get(String(m.template).trim());
+        const fr = mr ? (Number(mr.fragmentCountAln ?? mr.fragmentCount) || 0) : null;
+        const role = idx === 0 ? 'anchor' : 'pooled sister';
+        return `<tr><td><code>${esc(m.template)}</code></td><td>${role}</td>`
+          + `<td>${esc(m.row?.Score?.trim() || '—')}</td>`
+          + `<td>${esc(m.row?.Query_Identity?.trim() ? `${parseFloat(m.row.Query_Identity).toFixed(1)}%` : '—')}</td>`
+          + `<td>${esc(m.row?.Template_Coverage?.trim() ? `${parseFloat(m.row.Template_Coverage).toFixed(1)}%` : '—')}</td>`
+          + `<td>${esc(m.row?.Depth?.trim() ? `${parseFloat(m.row.Depth).toFixed(1)}×` : '—')}</td>`
+          + `<td>${fr != null ? fmtInt(fr) : '—'}</td></tr>`;
+      }).join('');
+      html += `<div class="table-wrap gv-vwrap"><table class="res-table gv-vtable"><thead><tr>
+        <th>Template</th><th>Role</th><th>Score</th><th>Query id</th><th>Cov</th><th>Depth</th><th>Frags</th>
+      </tr></thead><tbody>${mRows}</tbody></table></div>`;
+    }
+    if (related.length > 0) {
+      const rRows = related.map(r => {
+        const t2 = r.test || {};
+        const relLbl = r.relation === 'two' ? '2nd allele' : 'unclear / possible minority';
+        const sites = t2.evaluable != null ? `${t2.mixed ?? 0} / ${t2.evaluable} discriminating` : '—';
+        const minor = t2.minorShare != null ? `${Math.round(100 * t2.minorShare)}%` : '—';
+        return `<tr><td><code>${esc(r.other?.template || '')}</code></td><td>${esc(relLbl)}</td><td>${esc(sites)}</td><td>${esc(minor)}</td></tr>`;
+      }).join('');
+      html += `<div class="table-wrap gv-vwrap"><table class="res-table gv-vtable"><thead><tr>
+        <th>Related allele</th><th>Call</th><th>Mixed sites</th><th>Minor share</th>
+      </tr></thead><tbody>${rRows}</tbody></table></div>`;
+    }
+    parts.push(`<div class="gv-nerd-sec"><h3 class="gv-nerd-h">Allele clustering &amp; sister reads</h3>${html}</div>`);
+  }
+
+  // 3. Closest database allele comparison & ties
+  const cl = gene?.closest;
+  if (cl?.compared && (cl.differences > 0 || (cl.ties && cl.ties.length > 1))) {
+    const ties = (cl.ties || []).filter(t => t !== cl.template).map(t => `<code>${esc(label(t))}</code>`);
+    const dlRows = [
+      ['Closest allele', `<code>${esc(label(cl.template))}</code>`],
+      ['Consensus diffs', `${fmtInt(cl.differences)} in ${fmtInt(cl.compared)} compared bp (${(100 * (1 - cl.differences / cl.compared)).toFixed(2)}% id)`],
+    ];
+    if (ties.length) dlRows.push(['Equally close', ties.join(', ')]);
+    parts.push(`<div class="gv-nerd-sec"><h3 class="gv-nerd-h">Allele match detail</h3><dl class="gv-annot gv-annot-compact">${dlRows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl></div>`);
+  }
+
+  // 4. Uncovered stretches / coverage gaps
+  const gaps = gene?.evidence?.gaps || [];
+  if (gaps.length) {
+    parts.push(`<div class="gv-nerd-sec"><h3 class="gv-nerd-h">Uncovered stretches (${gaps.length})</h3>${renderGapTable(gaps)}</div>`);
+  }
+
+  // 5. Raw KMA .res & .mapstat fields (collapsible so Overview stays scannable)
+  const rawEntries = [];
+  for (const [k, v] of Object.entries(row || {})) {
+    if (k.startsWith('_') || v == null || typeof v === 'object') continue;
+    if (String(v).trim() !== '') rawEntries.push([k, String(v).trim()]);
+  }
+  if (msRow) {
+    for (const [k, v] of Object.entries(msRow)) {
+      if (k === 'refSequence' || k.startsWith('_') || v == null || typeof v === 'object') continue;
+      if (String(v).trim() !== '') rawEntries.push([`mapstat.${k}`, String(v).trim()]);
+    }
+  }
+  if (ms?.totalFragments > 0) rawEntries.push(['mapstat.totalFragments', fmtInt(ms.totalFragments)]);
+  if (rawEntries.length) {
+    parts.push(`<details class="gv-raw-fold">
+      <summary><span class="ev-name">Raw KMA output (.res &amp; .mapstat)</span><span class="ev-meta">${rawEntries.length} fields</span></summary>
+      <dl class="gv-raw-grid">${rawEntries.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+    </details>`);
+  }
+
+  if (!parts.length) return '';
+  return `<div class="gv-nerd-stack gv-nerd-only">${parts.join('')}</div>`;
+}
+
+function renderGapTable(gaps) {
+  const rows = gaps.map(g => {
+    const loc = g.edge === 'start' ? '5′ end' : g.edge === 'end' ? '3′ end' : 'internal';
+    const call = g.missing
+      ? '<span class="rep-tag rep-tag-warn">missing</span>'
+      : '<span class="rep-tag rep-tag-muted">thin cov</span>';
+    return `<tr><td>${fmtInt(g.start)}–${fmtInt(g.end)}</td><td>${fmtInt(g.length)} bp</td><td>${loc}</td>`
+      + `<td>${Number.isFinite(g.log10P) ? g.log10P.toFixed(1) : '—'}</td><td>${call}</td></tr>`;
+  }).join('');
+  return `<div class="table-wrap gv-vwrap"><table class="res-table gv-vtable"><thead><tr>
+    <th>Range (bp)</th><th>Length</th><th>Location</th><th>log₁₀(P)</th><th>Call</th>
+  </tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+function renderCovNerdStats(dStats, gaps) {
+  if (!dStats) return '';
+  const items = [
+    ['Min', `${fmtInt(Math.round(dStats.min))}×`],
+    ['Q25', `${fmtInt(Math.round(dStats.q25))}×`],
+    ['Median', `${fmtInt(Math.round(dStats.median))}×`],
+    ['Mean', `${dStats.mean.toFixed(1)}×`],
+    ['Q75', `${fmtInt(Math.round(dStats.q75))}×`],
+    ['Max', `${fmtInt(Math.round(dStats.max))}×`],
+    ['Breadth ≥1×', `${dStats.breadth.toFixed(1)}%`],
+    ['≥10×', `${dStats.cov10.toFixed(1)}%`],
+    ['≥30×', `${dStats.cov30.toFixed(1)}%`],
+    ['CV (SD/mean)', dStats.cv != null ? dStats.cv.toFixed(2) : '—'],
+  ];
+  const statsHtml = `<div class="gv-stats gv-stats-nerd gv-nerd-only">${items.map(([k, v]) => `<span class="gv-stat"><span class="gv-k">${esc(k)}</span><span class="gv-v">${esc(v)}</span></span>`).join('')}</div>`;
+  const gapHtml = gaps.length
+    ? `<div class="gv-nerd-sec gv-nerd-only"><h3 class="gv-nerd-h">Uncovered stretches (${gaps.length})</h3>${renderGapTable(gaps)}</div>`
+    : '';
+  return statsHtml + gapHtml;
+}
+
+function renderProtein(aa) {
+  const termIdx = aa.endsWith('*') ? aa.length - 1 : -1;
+  let html = '';
+  for (let i = 0; i < aa.length; i += 60) {
+    let chunk = '';
+    const end = Math.min(aa.length, i + 60);
+    for (let j = i; j < end; j++) {
+      const ch = aa[j];
+      if (ch === '*') chunk += j === termIdx ? '<span class="gv-lc">*</span>' : '<span class="gv-stop">*</span>';
+      else chunk += esc(ch);
+    }
+    html += `<div class="gv-seqline"><span class="gv-pos">${i + 1}</span><span class="gv-bases">${chunk}</span></div>`;
+  }
+  return html;
+}
+
+function renderPointPositions(calls) {
+  const rank = (s) => (s === 'hit' || s === 'found' ? 0 : s === 'minority' || s === 'needs' || s === 'caution' || s === 'other' ? 1 : s === 'wildtype' ? 2 : 3);
+  const sorted = [...calls].sort((a, b) => rank(a.status) - rank(b.status) || a.row.line - b.row.line);
+  const rows = sorted.map(c => {
+    const r = c.row;
+    const isMut = c.status !== 'wildtype' && c.status !== 'undetermined';
+    const resTxt = c.status === 'undetermined' ? (c.reason || 'undetermined') : c.status;
+    return `<tr${c.status === 'undetermined' ? ' class="row-partial"' : ''}>`
+      + `<td><code>${esc(siteName(r))}</code></td>`
+      + `<td><code>${esc(r.ref)}</code></td>`
+      + `<td><code>${esc(r.alts.join(', '))}</code></td>`
+      + `<td>${esc(c.read || '—')}</td>`
+      + `<td>${c.depth != null ? `${fmtInt(c.depth)}×` : '—'}</td>`
+      + `<td>${c.share != null ? `${Math.round(100 * c.share)}%` : '—'}</td>`
+      + `<td>${isMut ? `<span class="rep-tag rep-tag-warn">${esc(resTxt)}</span>` : esc(resTxt)}</td>`
+      + `<td class="fn">${esc((r.antibiotics || []).join(', ') || '—')}</td></tr>`;
+  }).join('');
+  return `<div class="table-wrap gv-vwrap"><table class="res-table gv-vtable gv-feat-table"><thead><tr>
+    <th>Site</th><th>Ref</th><th>Resistant</th><th>Reads show</th><th>Depth</th><th>Share</th><th>Result</th><th>Antibiotics</th>
+  </tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 // What the gene is: ResFinder's phenotype entry (for CARD, via the ResFinder
@@ -420,25 +774,56 @@ function renderConsensus(seq) {
   return html;
 }
 
-function renderVariants(variants) {
-  if (!variants.length) return '<p class="empty">No variants. The consensus matches the reference allele.</p>';
-  let html = '<div class="table-wrap gv-vwrap"><table class="res-table gv-vtable"><thead><tr>'
-    + '<th>Position</th><th>Change</th><th>Type</th><th>Depth</th><th>Allele freq</th><th>Filter</th>'
-    + '</tr></thead><tbody>';
-  for (const v of variants) {
-    const ftCls = v.ft && v.ft !== 'PASS' ? ' class="gv-lc"' : '';
-    html += `<tr><td>${v.pos}</td><td class="gv-change">${esc(v.ref)} → ${esc(v.alt)}</td>`
-      + `<td>${variantType(v.ref, v.alt)}</td><td>${v.dp}×</td><td>${(v.af * 100).toFixed(0)}%</td>`
-      + `<td${ftCls}>${esc(v.ft || '-')}</td></tr>`;
+function renderVariants(variants, mixed = null) {
+  let html = '<div class="gv-var-stack">';
+  html += `<div class="gv-var-sec"><h3 class="gv-nerd-h">Consensus variants vs reference (${variants.length})</h3>`;
+  if (!variants.length) {
+    html += '<p class="gv-var-empty">No consensus variants. The consensus matches the reference allele.</p>';
+  } else {
+    html += '<div class="table-wrap gv-vwrap"><table class="res-table gv-vtable"><thead><tr>'
+      + '<th>Position</th><th>Change</th><th>Type</th><th>Depth</th><th>Allele freq</th><th>Filter</th>'
+      + '</tr></thead><tbody>';
+    for (const v of variants) {
+      const ftCls = v.ft && v.ft !== 'PASS' ? ' class="gv-lc"' : '';
+      html += `<tr><td>${v.pos}</td><td class="gv-change">${esc(v.ref)} → ${esc(v.alt)}</td>`
+        + `<td>${variantType(v.ref, v.alt)}</td><td>${v.dp}×</td><td>${(v.af * 100).toFixed(0)}%</td>`
+        + `<td${ftCls}>${esc(v.ft || '-')}</td></tr>`;
+    }
+    html += '</tbody></table></div>';
   }
-  return html + '</tbody></table></div>';
+  html += '</div>';
+
+  if (mixed) {
+    const sites = mixed.sites || [];
+    const errTxt = mixed.error != null ? ` · est. error ${(mixed.error * 100).toFixed(2)}%` : '';
+    html += `<div class="gv-nerd-sec"><h3 class="gv-nerd-h">Intra-sample mixed sites (${sites.length})${esc(errTxt)}</h3>`;
+    if (!sites.length) {
+      html += '<p class="gv-var-empty">No positions carry a minor base above the estimated sequencing error rate.</p>';
+    } else {
+      html += '<div class="table-wrap gv-vwrap"><table class="res-table gv-vtable"><thead><tr>'
+        + '<th>Position</th><th>Major</th><th>Minor</th><th>Minor %</th><th>Depth</th>'
+        + '</tr></thead><tbody>';
+      for (const s of sites) {
+        html += `<tr><td>${s.pos}</td><td><code>${esc(s.top)}</code> (${fmtInt(s.topN)})</td>`
+          + `<td><code>${esc(s.second)}</code> (${fmtInt(s.secondN)})</td>`
+          + `<td>${(100 * s.share).toFixed(1)}%</td><td>${fmtInt(s.depth)}×</td></tr>`;
+      }
+      html += '</tbody></table></div>';
+    }
+    html += '</div>';
+  }
+  return html + '</div>';
 }
 
 // ── Coverage plot ──
 
 function drawCoverage(container, depth, variants, mean, missing = []) {
   const canvas = container.querySelector('.gv-cov');
+  const hoverEl = container.querySelector('.gv-cov-hover');
   if (!canvas) return;
+  const padL = 38, padR = 8, padT = 14, padB = 18;
+  let hoverIdx = -1;
+
   const draw = () => {
     const cssW = canvas.clientWidth || 600;
     const cssH = canvas.clientHeight || 180;
@@ -449,7 +834,6 @@ function drawCoverage(container, depth, variants, mean, missing = []) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssW, cssH);
 
-    const padL = 38, padR = 8, padT = 14, padB = 18;
     const w = cssW - padL - padR;
     const h = cssH - padT - padB;
     const n = depth.length;
@@ -507,6 +891,15 @@ function drawCoverage(container, depth, variants, mean, missing = []) {
       ctx.beginPath(); ctx.moveTo(vx - 3, padT - 1); ctx.lineTo(vx + 3, padT - 1); ctx.lineTo(vx, padT + 4); ctx.closePath(); ctx.fill();
     }
 
+    // interactive pointer crosshair
+    if (hoverIdx >= 0 && hoverIdx < n) {
+      const hx = x(hoverIdx), hy = y(depth[hoverIdx]);
+      ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+      ctx.beginPath(); ctx.moveTo(hx, padT); ctx.lineTo(hx, padT + h); ctx.stroke();
+      ctx.fillStyle = '#000';
+      ctx.beginPath(); ctx.arc(hx, hy, 3, 0, Math.PI * 2); ctx.fill();
+    }
+
     // axis labels
     ctx.fillStyle = '#999';
     const mono = (getComputedStyle(document.documentElement).getPropertyValue('--mono') || '').trim() || 'ui-monospace,Menlo,monospace';
@@ -520,6 +913,27 @@ function drawCoverage(container, depth, variants, mean, missing = []) {
     ctx.fillText(String(n), padL + w, padT + h + 4);
     ctx.textAlign = 'left';
   };
+
+  if (depth.length > 1) {
+    canvas.addEventListener('pointermove', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const w = rect.width - padL - padR;
+      if (w <= 0) return;
+      const rel = Math.max(0, Math.min(1, (e.clientX - rect.left - padL) / w));
+      const idx = Math.round(rel * (depth.length - 1));
+      if (idx === hoverIdx) return;
+      hoverIdx = idx;
+      if (hoverEl) hoverEl.textContent = `Pos ${fmtInt(idx + 1)} bp · ${fmtInt(depth[idx])}×`;
+      draw();
+    });
+    canvas.addEventListener('pointerleave', () => {
+      if (hoverIdx < 0) return;
+      hoverIdx = -1;
+      if (hoverEl) hoverEl.textContent = '';
+      draw();
+    });
+  }
+
   canvas._draw = draw;
   draw();
 }
@@ -857,7 +1271,22 @@ function renderContextPanel(context, displayGene, consensus = '', meanDepth = 0)
     for (const f of downFeats) html += renderFeatRow(f);
   }
 
-  html += '</tbody></table></div></div></div>';
+  html += '</tbody></table></div></div>';
+
+  // Nerd-only locus certification boundaries & flank depth diagnostics
+  const locRows = loci.map(loc => {
+    const lStop = loc.leftBp > 0 ? (STOP_LABELS[loc.leftStop] || loc.leftStop || '—') : '0 bp';
+    const rStop = loc.rightBp > 0 ? (STOP_LABELS[loc.rightStop] || loc.rightStop || '—') : '0 bp';
+    const pairLbl = !loc.paired ? 'unphased' : (PAIR_TIER_LABELS[loc.pairTier] || loc.pairTier || 'unbranched');
+    const depths = `${loc.leftDepth ? `${loc.leftDepth.toFixed(1)}×` : '—'} / ${loc.rightDepth ? `${loc.rightDepth.toFixed(1)}×` : '—'}`;
+    return `<tr><td>#${loc.index}</td><td>${esc(fmtBp(loc.leftBp))} · ${esc(lStop)}</td><td>${esc(fmtBp(loc.rightBp))} · ${esc(rStop)}</td><td>${esc(depths)}</td><td>${esc(pairLbl)}</td></tr>`;
+  }).join('');
+  html += `<div class="gv-nerd-sec gv-nerd-only">
+    <h4 class="gv-ctx-h">Locus certification &amp; flank boundaries</h4>
+    <div class="table-wrap gv-vwrap"><table class="res-table gv-vtable"><thead><tr>
+      <th>Locus</th><th>Upstream (5′)</th><th>Downstream (3′)</th><th>Flank depth (L / R)</th><th>Pairing</th>
+    </tr></thead><tbody>${locRows}</tbody></table></div>
+  </div></div>`;
   return html;
 }
 
