@@ -87,27 +87,22 @@
       {
         "@type": "Question",
         "name": "Is my sequencing data uploaded anywhere?",
-        "acceptedAnswer": { "@type": "Answer", "text": "No. Your FASTQ files stay on your own computer during the run, and any temporary working files in the browser's private storage are cleared when you start a new run or close the tab. The site only downloads the app itself, the databases, and any public run you choose to fetch from ENA. The privacy section on the About page lists every network request." }
+        "acceptedAnswer": { "@type": "Answer", "text": "No. Your files will always stay in your own computer and run locally in your browser via WebAssembly. Temporary files are cleared after each run. See the privacy section on the About page for every network request." }
       },
       {
         "@type": "Question",
         "name": "Which inputs are supported?",
-        "acceptedAnswer": { "@type": "Answer", "text": "You can drop or choose local plain or gzipped FASTQ files from Illumina (paired-end or single-end) or Oxford Nanopore — including multi-GB isolates and large metagenomes, which stream directly from disk. You can also fetch any public run using its SRA or ENA accession number (up to 1 GB per file)." }
-      },
-      {
-        "@type": "Question",
-        "name": "What do the results contain?",
-        "acceptedAnswer": { "@type": "Answer", "text": "You get a summary report showing resistance genes grouped by drug class, the antibiotics they affect, chromosomal resistance mutations (when your species is covered by PointFinder), drug classes with no acquired resistance genes found, and virulence factors. You can print this report or save it as a PDF. You can also explore per-database gene tables, a gene viewer with coverage plots, consensus sequences, alignments, and variants, the fastp and Deacon reports, a ZIP file with all raw outputs, and exports in the PHA4GE hAMRonization format." }
+        "acceptedAnswer": { "@type": "Answer", "text": "Plain or gzipped FASTQ files from Illumina (paired or single-end) or Oxford Nanopore. Multi-GB isolates and metagenomes are supported. You can also fetch public SRA/ENA runs up to 1 GB per file." }
       },
       {
         "@type": "Question",
         "name": "Can openpathogen remove human reads?",
-        "acceptedAnswer": { "@type": "Answer", "text": "Yes. If you check Remove human reads, Deacon filters out reads that match the human genome directly on your computer before screening the databases. The 239 MB human index downloads once and is cached in your browser. The report shows how many reads were removed, and you can download the remaining reads. Because Deacon removes most human reads but not every single one, check your local privacy rules before sharing filtered files." }
+        "acceptedAnswer": { "@type": "Answer", "text": "Yes. Tick Remove human reads to filter them locally with Deacon. The 239 MB index only downloads once and stays cached. Keep in mind it won't catch every human read, so check local privacy rules before sharing filtered files." }
       },
       {
         "@type": "Question",
         "name": "How do I cite openpathogen?",
-        "acceptedAnswer": { "@type": "Answer", "text": "A short paper is in preparation. In the meantime, please cite KMA (doi:10.1186/s12859-018-2336-6), fastp (doi:10.1093/bioinformatics/bty560), CABBAGE (doi:10.1093/nar/gkag780), Deacon (doi:10.1101/2025.06.09.658732) if you removed human reads, PointFinder (doi:10.1093/jac/dkx217) if you checked point mutations, and the databases you used." }
+        "acceptedAnswer": { "@type": "Answer", "text": "A short paper is in preparation. For now, please cite KMA (doi:10.1186/s12859-018-2336-6), fastp (doi:10.1093/bioinformatics/bty560), CABBAGE (doi:10.1093/nar/gkag780), Deacon (doi:10.1101/2025.06.09.658732) if used, PointFinder (doi:10.1093/jac/dkx217) if used, and the databases you used." }
       }
     ]
   }
@@ -392,34 +387,17 @@
       </div>
     </section>
 
-    <section class="home-info" id="how-it-works" aria-labelledby="how-title">
-      <h2 id="how-title">How does openpathogen work?</h2>
-      <div class="info-grid">
-        <div>
-          <h3>Runs in your browser</h3>
-          <p>openpathogen uses fastp, Deacon, KMA, and ARGjacent compiled to WebAssembly, along with ready-to-use database files. Because of this, your sequencing data is processed entirely on your own computer (which means there are no big, bulky servers anywhere!). No need to worry about accounts, queueing, or data compliance. Once you load the site and download the databases, you can even disconnect from the internet and it will still work, even on a smartphone ;).</p>
-        </div>
-        <div>
-          <h3>Databases</h3>
-          <p>openpathogen screens against ResFinder and CARD for acquired resistance genes, VFDB for virulence factors, and PointFinder for known resistance mutations in ten common pathogens (including E. coli, K. pneumoniae, S. aureus, and Salmonella). Each database downloads once, is checked for integrity, and stays cached in your browser.</p>
-        </div>
-        <div>
-          <h3>Results by drug class</h3>
-          <p>Resistance genes are grouped by drug class and list the antibiotics they affect, based on ResFinder's curated table. If you enter a species, each gene also shows how often isolates of that species carrying it tested resistant in CABBAGE, a database of over 170,000 sequenced and tested isolates.</p>
-        </div>
-      </div>
-      <h2 id="faq-title">Frequently asked questions</h2>
+    <section class="home-info" id="faq" aria-labelledby="faq-title">
+      <h2 id="faq-title">FAQ</h2>
       <dl class="faq" aria-labelledby="faq-title">
         <dt>Is my sequencing data uploaded anywhere?</dt>
-        <dd>No. Your FASTQ files stay on your own computer during the run, and any temporary working files in the browser's private storage are cleared right after alignment or when you close the tab. The site only downloads the app itself, the databases, and any public run you choose to fetch from ENA. You can read more in the <a class="no-arrow" href="about.html#privacy">privacy section</a>.</dd>
+        <dd>No. Your files will always stay in your own computer and run locally in your browser via WebAssembly. Temporary files are cleared after each run. See the <a class="no-arrow" href="about.html#privacy">privacy section</a> for every network request.</dd>
         <dt>Which inputs are supported?</dt>
-        <dd>You can use plain or gzipped FASTQ files from Illumina (paired-end or single-end) or Oxford Nanopore, including multi-GB isolates and large metagenomes. You can also fetch any public run using its SRA or ENA accession number (up to 1 GB per file).</dd>
-        <dt>What do the results contain?</dt>
-        <dd>You get a summary report showing resistance genes grouped by drug class, the antibiotics they affect, chromosomal resistance mutations (when your species is covered by PointFinder), drug classes with no acquired resistance genes found, and virulence factors. You can print this report or save it as a PDF. Of course, you can also explore the full results in your browser: per-database gene tables, a gene viewer with coverage plots, consensus sequences, alignments, variants, and certified flanking GFA neighborhood graphs (for paired-end runs), the fastp and Deacon reports, and a ZIP file with all raw outputs. You can also download the results in the <a href="https://github.com/pha4ge/hAMRonization" target="_blank" rel="noopener">PHA4GE hAMRonization</a> format to combine with other AMR tools.</dd>
+        <dd>Plain or gzipped FASTQ files from Illumina (paired or single-end) or Oxford Nanopore. Multi-GB isolates and metagenomes are supported. You can also fetch public SRA/ENA runs up to 1 GB per file.</dd>
         <dt>Can openpathogen remove human reads?</dt>
-        <dd>Yes. If you check <b>Remove human reads</b>, <a href="https://github.com/bede/deacon" target="_blank" rel="noopener">Deacon</a> filters out reads that match the human genome directly on your computer before screening the databases. The 239 MB human index downloads once and stays cached in your browser. The report shows how many reads were removed, and if you tick <b>Keep intermediate FASTQ files for download</b> in Settings you can also download the filtered reads as <code>.fastq.gz</code>. Because Deacon removes most human reads but not every single one, check your local privacy rules before sharing filtered files.</dd>
+        <dd>Yes. Tick <b>Remove human reads</b> to filter them locally with <a href="https://github.com/bede/deacon" target="_blank" rel="noopener">Deacon</a>. The 239 MB index only downloads once and stays cached. Keep in mind it won't catch every human read, so check local privacy rules before sharing filtered files.</dd>
         <dt>How do I cite openpathogen?</dt>
-        <dd>A short paper is in preparation. In the meantime, please cite <a href="https://doi.org/10.1186/s12859-018-2336-6" target="_blank" rel="noopener">KMA</a>, <a href="https://doi.org/10.1093/bioinformatics/bty560" target="_blank" rel="noopener">fastp</a>, <a href="https://doi.org/10.1093/nar/gkag780" target="_blank" rel="noopener">CABBAGE</a>, <a href="https://doi.org/10.1101/2025.06.09.658732" target="_blank" rel="noopener">Deacon</a> (if you removed human reads), <a href="https://doi.org/10.1093/jac/dkx217" target="_blank" rel="noopener">PointFinder</a> (if you checked point mutations), and the databases you used.</dd>
+        <dd>A short paper is in preparation. For now, please cite <a href="https://doi.org/10.1186/s12859-018-2336-6" target="_blank" rel="noopener">KMA</a>, <a href="https://doi.org/10.1093/bioinformatics/bty560" target="_blank" rel="noopener">fastp</a>, <a href="https://doi.org/10.1093/nar/gkag780" target="_blank" rel="noopener">CABBAGE</a>, <a href="https://doi.org/10.1101/2025.06.09.658732" target="_blank" rel="noopener">Deacon</a> (if used), <a href="https://doi.org/10.1093/jac/dkx217" target="_blank" rel="noopener">PointFinder</a> (if used), and the databases you used.</dd>
       </dl>
       <footer class="site-footer">
         <a class="no-arrow" href="about.html">About and documentation</a>
