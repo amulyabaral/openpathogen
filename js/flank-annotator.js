@@ -20,7 +20,7 @@ import { verifyPinned } from './integrity.js';
 
 export const FLANK_ANNOT_VERSION = '1.0.0';
 const WORKER_BUILD = 'v100a';
-const FLANK_DB_BASE = ''; // Empty: same-origin databases/flank_annot/
+const FLANK_DB_BASE = 'https://data.openpathogen.org/databases/flank_annot/';
 
 const DATA_FILES = [
   'prodigal_meta.bin.gz',
@@ -35,7 +35,7 @@ export function getFlankAnnotManifest() {
   if (!manifestPromise) {
     manifestPromise = (async () => {
       const tryUrls = FLANK_DB_BASE
-        ? ['databases/flank_annot/manifest.json', `${FLANK_DB_BASE}manifest.json/content`]
+        ? ['databases/flank_annot/manifest.json', `${FLANK_DB_BASE}manifest.json`]
         : ['databases/flank_annot/manifest.json'];
       for (const url of tryUrls) {
         let bytes = null;
@@ -85,12 +85,12 @@ async function fetchOneDbFile(file, expectedBytes, onFileProgress) {
   }
 
   const tryPaths = FLANK_DB_BASE
-    ? [`databases/flank_annot/${file}`, `${FLANK_DB_BASE}${file}/content`]
+    ? [`databases/flank_annot/${file}`, `${FLANK_DB_BASE}${file}`]
     : [`databases/flank_annot/${file}`];
   let lastErr = null;
   for (const p of tryPaths) {
     try {
-      data = await fetchAssetWithProgress(p, expectedBytes, (got) => onFileProgress?.(got));
+      data = await fetchAssetWithProgress(p, expectedBytes, (got) => onFileProgress?.(got), { chunked: false });
       if (data && data.byteLength) {
         await verifyPinned(pinPath, data);
         try { await cacheDBFile(cacheKey, data); } catch (_) {}

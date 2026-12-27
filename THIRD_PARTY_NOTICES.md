@@ -64,7 +64,7 @@ in published work.
   FDA-ARGOS bacteria and RefSeq viruses. openpathogen ships it frozen into
   a 16-bit binary fuse filter (deacon index freeze -b 16).
 
-### ResFinder 2.6.0 — Apache License 2.0
+### ResFinder 2.7.0 — Apache License 2.0
 - Source: https://bitbucket.org/genomicepidemiology/resfinder_db
 - Acquired antimicrobial resistance genes.
 - Cite: Zankari E., et al. (2012). Identification of acquired antimicrobial
@@ -89,9 +89,9 @@ in published work.
   VFDB: a reference database for bacterial virulence factors. *Nucleic Acids
   Research* 33(S1): D325–D328.
 
-### PointFinder 4.1.1 — Apache License 2.0
+### PointFinder 4.2.0 — Apache License 2.0
 - Source: https://bitbucket.org/genomicepidemiology/pointfinder_db (commit
-  44ce624, 2025-11-05; VERSION 4.1.1)
+  3bd7d5e, 2026-11-11; VERSION 4.2.0)
 - Chromosomal point mutations associated with resistance, and the wild-type
   reference genes they are found in, for ten species and genera.
   openpathogen ships, per species, a KMA index of the reference genes and a
@@ -103,7 +103,7 @@ in published work.
   genes of K. pneumoniae ATCC 13883 from NCBI RefSeq (GCF_000742135.1;
   scripts/pointfinder-references.fsa).
 - Rows are marked where NCBI AMRFinderPlus curates the same mutation, from
-  the AMRFinderPlus database's AMRProt-mutation.tsv (2026-08-07.1; a US
+  the AMRFinderPlus database's AMRProt-mutation.tsv (2026-10-29.1; a US
   government work, public domain): https://github.com/ncbi/amr
 - Cite: Zankari E., Allesøe R., Joensen K.G., Cavaco L.M., Lund O.,
   Aarestrup F.M. (2017). PointFinder: a novel web tool for WGS-based
@@ -112,10 +112,10 @@ in published work.
   72(10): 2764–2768.
 
 The KMA indexes built from these databases are derived works and carry the
-same terms, including the copies served from the Zenodo index record
-(https://zenodo.org/records/22102687). The record's own licence field does
-not extend CARD's or VFDB's terms; for commercial use, obtain a licence from
-McMaster University and the VFDB team.
+same terms, including the copies served from `data.openpathogen.org` (Cloudflare
+R2) and the archival Zenodo index record (https://zenodo.org/records/22102687).
+The Zenodo record's own licence field does not extend CARD's or VFDB's terms;
+for commercial use, obtain a licence from McMaster University and the VFDB team.
 
 ## Formats
 

@@ -6,9 +6,9 @@ import { kmaIdentityFloor } from './thresholds.js';
 
 const DATABASES = {
   resfinder: {
-    prefix: 'databases/kma_index_resfinder_2_6_0',
+    prefix: 'databases/kma_index_resfinder_2_7_0',
     shortName: 'resfinder',
-    displayName: 'ResFinder 2.6.0',
+    displayName: 'ResFinder 2.7.0',
   },
   card_homolog: {
     prefix: 'databases/kma_index_card_4_0_1_homolog',
@@ -63,26 +63,19 @@ export async function initWasm() {
 // ── Database bytes (IndexedDB cache or network) ──
 //
 // Index files are fetched same-origin first (local dev, and any deployment
-// that still ships databases/), then from Zenodo — free, DOI-cited hosting
-// with CORS-enabled downloads (the /api/records/…/files/<name>/content form;
-// the /records/…/files/ page path lacks CORS). Verified with MD5 against the
-// local indexes. To publish new indexes, upload them to a new Zenodo record
-// and update this URL; the production build then stops shipping databases/.
-const INDEX_BASE = 'https://zenodo.org/api/records/22102687/files/';
-
-const DB_SHORT_NAMES = {
-  resfinder: 'kma_index_resfinder_2_6_0',
-  card_homolog: 'kma_index_card_4_0_1_homolog',
-  vfdb_core: 'VFDB_setA_nt.fas.gz',
-};
+// that still ships databases/), then from Cloudflare R2 at
+// https://data.openpathogen.org/ where object keys mirror `databases/...`
+// 1:1 (see scripts/deploy-indexes-r2.sh). Every byte is verified against its
+// pinned SHA-256 in js/integrity.js before use or caching.
+const INDEX_BASE = 'https://data.openpathogen.org/';
 
 // Returns a fresh {ext: Uint8Array} map each call; the buffers are transferred
 // to the run worker, so we always re-read from the IndexedDB cache rather than
 // holding hundreds of MB resident on the main thread.
 
 // Remember whether same-origin database/ indexes exist (true in local dev,
-// false on Cloudflare Pages where Zenodo serves them) so we don't pay
-// repeated 404/SPA-fallback round-trips for every file of every database.
+// false on Cloudflare Pages where data.openpathogen.org serves them) so we
+// don't pay repeated 404/SPA-fallback round-trips for every file.
 let sameOriginIndexesAvailable = null;
 
 async function fetchDbFile(db, ext, onProgress) {
@@ -100,8 +93,7 @@ async function fetchDbFile(db, ext, onProgress) {
       try { await deleteDBFile(path); } catch (_) { /* best-effort eviction */ }
     }
   }
-  const remote = DB_SHORT_NAMES[db.shortName];
-  const hasRemote = !!(INDEX_BASE && remote && !db.sameOriginOnly);
+  const hasRemote = !!(INDEX_BASE && !db.sameOriginOnly);
   if (!hasRemote || sameOriginIndexesAvailable !== false) {
     try {
       // When a remote INDEX_BASE is configured, production does not ship
@@ -111,10 +103,10 @@ async function fetchDbFile(db, ext, onProgress) {
     } catch (err) {
       if (!hasRemote) throw err;
       sameOriginIndexesAvailable = false;
-      data = await fetchAssetWithProgress(INDEX_BASE + remote + ext + '/content', 0, onProgress, { chunked: false });
+      data = await fetchAssetWithProgress(INDEX_BASE + path, 0, onProgress, { chunked: false });
     }
   } else {
-    data = await fetchAssetWithProgress(INDEX_BASE + remote + ext + '/content', 0, onProgress, { chunked: false });
+    data = await fetchAssetWithProgress(INDEX_BASE + path, 0, onProgress, { chunked: false });
   }
   // Verify before use: a mismatch throws and the file is never cached, so a
   // corrupted or tampered download cannot change gene calls.

@@ -15,10 +15,10 @@
 
 const PINNED_SHA256 = {
   // KMA indexes
-  'databases/kma_index_resfinder_2_6_0.comp.b': '3689e42fb2154d5b69bbe9b52b433c725fb9bcc9470c40c1b568234050e853e6',
-  'databases/kma_index_resfinder_2_6_0.length.b': 'e04a9d692c8d60b4e3c32da60d376ea4ec007c2a886d7d3078804fe6d5d5cda5',
-  'databases/kma_index_resfinder_2_6_0.name': '55ab63f78601dc151eccaf86dd734b70b47989e3574bf4b0df7593670f125a0f',
-  'databases/kma_index_resfinder_2_6_0.seq.b': 'b1d9ad0fb3c7c4da1d2fb2025e3ca0d1a363e313038ca38bbd5f7107c4fd9974',
+  'databases/kma_index_resfinder_2_7_0.comp.b': '3689e42fb2154d5b69bbe9b52b433c725fb9bcc9470c40c1b568234050e853e6',
+  'databases/kma_index_resfinder_2_7_0.length.b': 'e04a9d692c8d60b4e3c32da60d376ea4ec007c2a886d7d3078804fe6d5d5cda5',
+  'databases/kma_index_resfinder_2_7_0.name': '55ab63f78601dc151eccaf86dd734b70b47989e3574bf4b0df7593670f125a0f',
+  'databases/kma_index_resfinder_2_7_0.seq.b': 'b1d9ad0fb3c7c4da1d2fb2025e3ca0d1a363e313038ca38bbd5f7107c4fd9974',
   'databases/kma_index_card_4_0_1_homolog.comp.b': '3c1312a1ac35c7dbb486d19721926f3ba1e67b37853ed3462218f6fb2018a298',
   'databases/kma_index_card_4_0_1_homolog.length.b': '53c6a38600c76d0d2d268ece5ac5673ea47de1f3ae2dabae82baf748f6ccd944',
   'databases/kma_index_card_4_0_1_homolog.name': 'b4685ca3c34d661abe81f3a20c152dea1ce5e3a748f8c5e72b39b059aadd9ee8',
@@ -33,7 +33,7 @@ const PINNED_SHA256 = {
   // Deacon human index (deacon/build.sh --index)
   'databases/deacon/panhuman-1.k31w61.b16.pidx': '6ffda39e0bf5c6d6241b66bb32fb5173b793cbc98bca974d8078ccc475c98acd',
   // PointFinder references and catalogues (scripts/build-pointfinder.py)
-  'databases/pointfinder/manifest.json': 'eb04d0e3df5a7945048b77b1a1d9602b75ecca268abd337134dc01de4818d24c',
+  'databases/pointfinder/manifest.json': '7e8bbcdc006cdd7674d9b85486a50c8fd0cb40ddee0c9fc9036851faf9750507',
   'databases/pointfinder/campylobacter/campylobacter.comp.b.gz': 'cbc4131e24f0091b632007a54dfd4e030e64ea2c925460522c3d4165ba00cf1e',
   'databases/pointfinder/campylobacter/campylobacter.length.b': 'f24c40b0026f23f9708bc8c689689a0eacfe57677d4db40a48fa297b692369f9',
   'databases/pointfinder/campylobacter/campylobacter.name': 'c0819b1995deba391c4b14778a30922490e015023e6c98355bc70a563082a820',

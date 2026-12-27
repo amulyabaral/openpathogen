@@ -60,7 +60,7 @@ const NUCLEOTIDE_VARIANT = 'nucleotide_variant_detected';
 // version number; the spec then asks for the release date, taken from the
 // gzip header of VFDB_setA_nt.fas.gz in the index record (Zenodo 22102687).
 const DATABASES = {
-  resfinder: { name: 'ResFinder', version: '2.6.0' },
+  resfinder: { name: 'ResFinder', version: '2.7.0' },
   card_homolog: { name: 'CARD', version: '4.0.1' },
   vfdb_core: { name: 'VFDB', version: '2026-05-01' },
 };

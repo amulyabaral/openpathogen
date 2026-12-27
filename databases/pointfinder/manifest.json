@@ -1,9 +1,9 @@
 {
  "database": "PointFinder",
- "version": "4.1.1",
- "commit": "44ce624a806c6d2b70f7e39841a5f9cb4d9010aa",
- "date": "2025-11-05",
- "amrfinder_database": "2026-08-07.1",
+ "version": "4.2.0",
+ "commit": "3bd7d5ef2dbea88e7d40e19126dc587f5abb8e4b",
+ "date": "2026-11-11",
+ "amrfinder_database": "2026-10-29.1",
  "species": [
   {
    "folder": "campylobacter",

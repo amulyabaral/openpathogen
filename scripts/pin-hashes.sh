@@ -12,10 +12,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 INDEX_FILES=(
-  databases/kma_index_resfinder_2_6_0.comp.b
-  databases/kma_index_resfinder_2_6_0.length.b
-  databases/kma_index_resfinder_2_6_0.name
-  databases/kma_index_resfinder_2_6_0.seq.b
+  databases/kma_index_resfinder_2_7_0.comp.b
+  databases/kma_index_resfinder_2_7_0.length.b
+  databases/kma_index_resfinder_2_7_0.name
+  databases/kma_index_resfinder_2_7_0.seq.b
   databases/kma_index_card_4_0_1_homolog.comp.b
   databases/kma_index_card_4_0_1_homolog.length.b
   databases/kma_index_card_4_0_1_homolog.name

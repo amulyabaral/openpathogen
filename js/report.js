@@ -33,7 +33,7 @@ import { pointfinderSpecies, mutationLabel, listedAt, POINTFINDER_COVERS, POINT_
 import { lookupGeneContext, describeGeneContext, ARGJACENT_VERSION } from './argjacent.js';
 
 const AMR_DBS = new Set(['resfinder', 'card_homolog']);
-export const DB_NAMES = { resfinder: 'ResFinder 2.6.0', card_homolog: 'CARD 4.0.1', vfdb_core: 'VFDB set A' };
+export const DB_NAMES = { resfinder: 'ResFinder 2.7.0', card_homolog: 'CARD 4.0.1', vfdb_core: 'VFDB set A' };
 const READ_TYPES = { paired: 'Illumina paired-end', single: 'single-end', nanopore: 'Oxford Nanopore' };
 
 // VFDB categories, most clinically telling first; others follow alphabetically.

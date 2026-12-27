@@ -20,7 +20,7 @@ Open [openpathogen.org](https://openpathogen.org), add your FASTQ files (Illumin
 - **VFDB** for bacterial virulence factors.
 - **[PointFinder](https://bitbucket.org/genomicepidemiology/pointfinder_db)** for chromosomal resistance mutations in ten species and genera (*E. coli* / *Shigella*, the *K. pneumoniae* complex, *Salmonella*, *S. aureus*, *Campylobacter*, *E. faecalis* and *E. faecium*, *H. pylori*, *M. tuberculosis*, and *N. gonorrhoeae*).
 
-Each database downloads once from this site or [Zenodo](https://zenodo.org/records/22102687), is verified for integrity, and stays cached in your browser for repeat runs.
+Each database downloads once from `data.openpathogen.org` (Cloudflare R2; archival indexes also on [Zenodo](https://zenodo.org/records/22102687)), is verified for integrity against pinned SHA-256 hashes, and stays cached in your browser for repeat runs.
 
 ### Results and reports
 

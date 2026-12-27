@@ -47,6 +47,7 @@ import { parseTaxon } from './genes.js';
 import { matrixOf, alignTemplates } from './evidence.js';
 
 const BASE = 'databases/pointfinder/';
+const POINTFINDER_BASE = 'https://data.openpathogen.org/';
 const BASES = 'ACGT';
 const STOPS = new Set(['TAA', 'TAG', 'TGA']);
 
@@ -131,13 +132,19 @@ export function loadPointFinderManifest() {
 }
 
 // Fetch a pinned file: the IndexedDB cache when its bytes still match the
-// pin, else the network (same origin only), verified before it is cached.
+// pin, else same-origin (local dev) then Cloudflare R2 (data.openpathogen.org),
+// verified before it is cached.
 async function fetchPinned(path) {
   let data = await getCachedDBFile(path);
   if (data && data.length) {
     try { await verifyPinned(path, data); return data; } catch (_) { try { await deleteDBFile(path); } catch (__) {} }
   }
-  data = await fetchAssetWithProgress(path, 0);
+  try {
+    data = await fetchAssetWithProgress(path, 0, null, { chunked: !POINTFINDER_BASE });
+  } catch (err) {
+    if (!POINTFINDER_BASE) throw err;
+    data = await fetchAssetWithProgress(POINTFINDER_BASE + path, 0, null, { chunked: false });
+  }
   await verifyPinned(path, data);
   if (data.length) { try { await cacheDBFile(path, data); } catch (_) {} }
   return data;
@@ -151,7 +158,6 @@ export function pointfinderDatabase(folder, manifest) {
     prefix: `${BASE}${folder}/${folder}`,
     shortName: 'pointfinder',
     displayName: `PointFinder ${manifest?.version || ''} (${sp?.label || folder})`.replace('  ', ' '),
-    sameOriginOnly: true,
     gzipped: ['.comp.b'],
     species: folder,
   };

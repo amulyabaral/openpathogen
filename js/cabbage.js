@@ -26,9 +26,8 @@ import { fetchAssetWithProgress } from './assets.js';
 import { verifyPinned } from './integrity.js';
 import { antibioticClasses, linkedAntibiotics } from './antibiotic-classes.js';
 
-// Remote copy of databases/cabbage/ (the /api/records/…/files/<name>/content
-// form is the CORS-enabled one). Empty: same-origin only.
-const CABBAGE_BASE = '';
+// Remote copy of databases/cabbage/ on Cloudflare R2 (data.openpathogen.org).
+const CABBAGE_BASE = 'https://data.openpathogen.org/databases/cabbage/';
 
 // ── Snapshot acquisition (network or IndexedDB) ──
 
@@ -37,7 +36,7 @@ export function getManifest() {
   if (!manifestPromise) {
     manifestPromise = (async () => {
       const tryUrls = CABBAGE_BASE
-        ? ['databases/cabbage/manifest.json', CABBAGE_BASE + 'manifest.json/content']
+        ? ['databases/cabbage/manifest.json', CABBAGE_BASE + 'manifest.json']
         : ['databases/cabbage/manifest.json'];
       for (const url of tryUrls) {
         let bytes = null;
@@ -77,12 +76,12 @@ async function fetchSnapshotBytes(file, expectedBytes, onProgress) {
     }
   }
   const tryPaths = CABBAGE_BASE
-    ? [`databases/cabbage/${file}`, `${CABBAGE_BASE}${file}/content`]
+    ? [`databases/cabbage/${file}`, `${CABBAGE_BASE}${file}`]
     : [`databases/cabbage/${file}`];
   let lastErr = null;
   for (const p of tryPaths) {
     try {
-      data = await fetchAssetWithProgress(p, expectedBytes, onProgress);
+      data = await fetchAssetWithProgress(p, expectedBytes, onProgress, { chunked: false });
       if (data.length) {
         // Verify against the pinned hash before caching or using the bytes.
         await verifyPinned(pinPath, data);

@@ -19,9 +19,9 @@ export const HOST_INDEX = {
   size: '239 MB',
 };
 
-// A remote copy (e.g. a Zenodo /content URL) tried when the site does not
-// serve the index itself; empty means same-origin only.
-const HOST_INDEX_URL = '';
+// Remote copy on Cloudflare R2 tried when the site does not serve the index
+// itself (production skips shipping the 239 MB index in Pages dist/).
+const HOST_INDEX_URL = 'https://data.openpathogen.org/databases/deacon/panhuman-1.k31w61.b16.pidx';
 
 // Deacon's defaults: a read, or a pair counted together, is human when at
 // least 2 of its distinct minimizers, and at least 1% of them, are in the
@@ -47,10 +47,10 @@ export async function loadHostIndex(onProgress, log) {
     }
   }
   try {
-    data = await fetchAssetWithProgress(path, HOST_INDEX.bytes, onProgress);
+    data = await fetchAssetWithProgress(path, HOST_INDEX.bytes, onProgress, { chunked: !HOST_INDEX_URL });
   } catch (err) {
     if (!HOST_INDEX_URL) throw err;
-    data = await fetchAssetWithProgress(HOST_INDEX_URL, HOST_INDEX.bytes, onProgress);
+    data = await fetchAssetWithProgress(HOST_INDEX_URL, HOST_INDEX.bytes, onProgress, { chunked: false });
   }
   // A mismatch throws before anything is cached or used.
   await verifyPinned(path, data);
