@@ -30,7 +30,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="favicon.png">
   <link rel="icon" id="site-favicon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="favicon.png">
-  <link rel="stylesheet" href="css/style.css?v=84">
+  <link rel="stylesheet" href="css/style.css?v=85">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -520,15 +520,31 @@
     </div><!-- /pane-config -->
 
     <div class="pane pane-results">
-      <div class="results-toolbar">
-        <button class="btn" id="btn-back" type="button">← Back to inputs</button>
-        <div class="results-actions">
-          <button class="btn btn-primary" id="btn-print" type="button">Print / save PDF</button>
-          <button class="btn" id="btn-hamr" type="button" title="Every gene hit in the PHA4GE hAMRonization format (TSV), which combines with other AMR tools' results, for example with hamronize summarize."><span class="seg-long">hAMRonization (TSV)</span><span class="seg-short">hAMRonization</span></button>
-          <button class="btn" id="btn-zip" type="button" title="The KMA output files per database, the hAMRonization report (TSV and JSON), the fastp, Deacon, and ARGjacent outputs, the CABBAGE rates as CSV, and the run log.">Raw output (ZIP)</button>
-        </div>
+      <div class="results-shell">
+        <section class="card results-card" id="results-card" aria-label="Results">
+          <div class="wiz-bar res-bar">
+            <button class="wiz-nav" id="res-back" type="button" aria-label="Back">
+              <svg class="wiz-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5L5.5 8 10 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span id="res-back-label">Inputs</span>
+            </button>
+            <div class="wiz-meta" aria-live="polite">
+              <span class="wiz-step-name" id="res-title">Results</span>
+            </div>
+            <button class="nerd-toggle" id="btn-nerd-mode" type="button" aria-pressed="false" title="Show full report details, metrics, gene tables, QC cards, and run log">Nerd mode</button>
+          </div>
+
+          <div class="res-stage" id="res-stage">
+            <div id="results" class="res-view res-view-overview" aria-label="Results"></div>
+            <div id="gene-detail" class="res-view res-view-gene" aria-label="Gene details" hidden></div>
+          </div>
+
+          <div class="res-foot" id="res-foot">
+            <button class="btn btn-primary" id="btn-print" type="button"><span class="seg-long">Print / save PDF</span><span class="seg-short">Save PDF</span></button>
+            <button class="btn res-nerd-only" id="btn-hamr" type="button" title="Every gene hit in the PHA4GE hAMRonization format (TSV), which combines with other AMR tools' results, for example with hamronize summarize."><span class="seg-long">hAMRonization (TSV)</span><span class="seg-short">hAMRonization</span></button>
+            <button class="btn" id="btn-zip" type="button" title="The KMA output files per database, the hAMRonization report (TSV and JSON), the fastp, Deacon, and ARGjacent outputs, the CABBAGE rates as CSV, and the run log."><span class="seg-long">Raw output (ZIP)</span><span class="seg-short">Raw ZIP</span></button>
+          </div>
+        </section>
       </div>
-      <section id="results" class="results-block" aria-label="Results"></section>
     </div>
 
    </div><!-- /workspace -->
@@ -537,7 +553,7 @@
 </div>
 
 <script src="js/vendor/fflate.min.js"></script>
-  <script type="module" src="js/app.js?v=79"></script>
+  <script type="module" src="js/app.js?v=80"></script>
 
 </body>
 </html>

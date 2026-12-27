@@ -271,12 +271,15 @@ const fmtPartial = (h) => {
   ].filter(Boolean).join(' · ');
 };
 
+const ROW_CHEV = '<svg class="simple-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
 export function mountReport(el, ctx) {
   // ctx: { results, readType, inputNames, sampleName, thresholds,
   //        qc: {tone, text} | null, host: {stats, error} | null (human read
-  //        removal), species, pointRun: { selected, species } (PointFinder
-  //        at the run), onSpeciesChange, onCsv, openHit, log }
+  //        removal), species, nerdMode, pointRun: { selected, species } (PointFinder
+  //        at the run), onSpeciesChange, onCsv, onCabbageLoaded, openHit, log }
   const model = buildModel(ctx.results, ctx.thresholds);
+  const analyzedWhen = new Date().toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
   const st = {
     species: ctx.species || '',
     standard: DEFAULT_STANDARD,
@@ -285,10 +288,15 @@ export function mountReport(el, ctx) {
     release: null,
     loading: true,
     context: ctx.context || null,
+    nerd: !!ctx.nerdMode,
   };
 
-  renderShell();
-  renderBody();
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('.gene-btn');
+    if (b) ctx.openHit?.(Number(b.dataset.sec), b.dataset.template);
+  });
+
+  render();
   loadAssociations()
     .then(async (a) => {
       st.assoc = a;
@@ -296,92 +304,18 @@ export function mountReport(el, ctx) {
       try { st.release = (await getManifest()).release; } catch (_) {}
     })
     .catch((err) => { st.assocErr = err; ctx.log?.('CABBAGE data unavailable: ' + err.message, 'warn'); })
-    .finally(() => { st.loading = false; renderBody(); });
+    .finally(() => {
+      st.loading = false;
+      render();
+      ctx.onCabbageLoaded?.();
+    });
 
   function resolved() {
     return st.assoc && st.species ? resolveSpecies(st.assoc.species, st.species) : null;
   }
 
-  function renderShell() {
-    const sample = ctx.sampleName || 'sample';
-    const dbs = ctx.results.map(r => DB_NAMES[r.database] || r.dbLabel).join(', ');
-    const th = ctx.thresholds;
-    const when = new Date().toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
-    const standardOptions = Object.entries(STANDARDS)
-      .map(([k, s]) => `<option value="${k}" title="${esc(s.detail)}"${k === st.standard ? ' selected' : ''}>${esc(s.label)}</option>`).join('');
-    const facts = [
-      ['Species', `<input type="text" class="rep-species-input" id="rep-species" list="species-list" autocomplete="off" spellcheck="false" placeholder="Enter species (optional)" value="${esc(st.species)}" aria-label="Species"><span class="print-only rep-species-print"></span><span class="rep-species-status"></span>`],
-      ['Reads', esc([READ_TYPES[ctx.readType], (ctx.inputNames || []).join(', ')].filter(Boolean).join(' · '))],
-      ['Databases', esc(dbs) + (th ? ` · ${esc(describeThresholds(th))}` : '')],
-      ['Breakpoints', `<select id="rep-standard" class="rep-standard" aria-label="Breakpoint standard for the CABBAGE rates">${standardOptions}</select><span class="print-only rep-standard-print"></span>`, 'rep-fact-standard'],
-    ];
-    if (ctx.qc) facts.push(['Read quality', `<span class="qc-${esc(ctx.qc.tone)}">${esc(ctx.qc.text)}</span>`]);
-    if (ctx.host) facts.push(['Human reads', hostFact(ctx.host)]);
-    facts.push(['Genomic context', contextFact(st.context), 'rep-fact-context']);
-    facts.push(['Analyzed', esc(when)]);
-    el.innerHTML = `
-      <article class="report" aria-labelledby="rep-title">
-        <header class="report-head">
-          <h2 class="report-title" id="rep-title">Results for ${esc(sample)}</h2>
-          ${model.failed.length ? `<p class="rep-alert">${esc(model.failed.join(' and '))} failed. Open the Run log below for details.</p>` : ''}
-          <dl class="report-facts">${facts.map(([k, v, id]) => `<div${id ? ` id="${id}" hidden` : ''}><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
-        </header>
-        <div class="report-body"></div>
-      </article>`;
-    const ctxFactRow = el.querySelector('#rep-fact-context');
-    if (ctxFactRow) ctxFactRow.hidden = !st.context;
-    const input = el.querySelector('#rep-species');
-    input.addEventListener('change', () => {
-      st.species = input.value.trim();
-      ctx.onSpeciesChange?.(st.species);
-      renderBody();
-    });
-    el.querySelector('#rep-standard').addEventListener('change', (e) => {
-      st.standard = e.target.value;
-      renderBody();
-    });
-    el.addEventListener('click', (e) => {
-      const b = e.target.closest('.gene-btn');
-      if (b) ctx.openHit?.(Number(b.dataset.sec), b.dataset.template);
-    });
-  }
-
-  // Called by the app when the species is changed on the input page.
-  function setSpecies(text) {
-    st.species = text || '';
-    const input = el.querySelector('#rep-species');
-    if (input) input.value = st.species;
-    renderBody();
-  }
-
-  function setContext(newContext) {
-    st.context = newContext || null;
-    const ctxFactRow = el.querySelector('#rep-fact-context');
-    if (ctxFactRow) {
-      ctxFactRow.hidden = !st.context;
-      const dd = ctxFactRow.querySelector('dd');
-      if (dd) dd.innerHTML = contextFact(st.context);
-    }
-    renderBody();
-  }
-
-  function renderBody() {
-    const body = el.querySelector('.report-body');
+  function computeDerived() {
     const species = resolved();
-    const printEl = el.querySelector('.rep-species-print');
-    if (printEl) printEl.textContent = st.species || 'not given';
-    const statusEl = el.querySelector('.rep-species-status');
-    if (statusEl) {
-      statusEl.textContent = st.species && st.assoc && !species ? 'not in CABBAGE' : '';
-    }
-    // The breakpoint choice matters only once CABBAGE rates can be shown.
-    const stdRow = el.querySelector('#rep-fact-standard');
-    if (stdRow) {
-      stdRow.hidden = !(st.assoc && st.assoc.standards.length > 1 && species);
-      const print = stdRow.querySelector('.rep-standard-print');
-      if (print) print.textContent = STANDARDS[st.standard]?.label || st.standard;
-    }
-
     // Genes ResFinder lists as natural to the sample's species are set
     // apart and not counted as acquired resistance. This needs only the
     // species as typed, not CABBAGE.
@@ -402,8 +336,6 @@ export function mountReport(el, ctx) {
         if (ev && ev.rows.length) evByGene.set(e, ev);
       }
     }
-    // The same for each point mutation found, and each other change at a
-    // listed codon, by its exact symbol.
     const evByMut = new Map();
     const pointEv = model.point?.ev;
     if (species && pointEv) {
@@ -412,52 +344,374 @@ export function mountReport(el, ctx) {
         if (ev && ev.rows.length) evByMut.set(m, ev);
       }
     }
+    return { species, intrinsic, acquired, groups, evByGene, evByMut, pointEv };
+  }
 
-    let html = '';
-    if (model.amrRan.length) {
-      html += '<section class="rep-sec"><h3 class="rep-sec-title">Resistance genes found</h3>';
-      if (!acquired.length) {
-        html += `<p class="rep-empty">No acquired resistance genes were found with ${esc(model.amrRan.join(' and '))}.${intrinsic.size ? ` ${intrinsic.size === 1 ? 'One gene natural to the species is' : `${intrinsic.size} genes natural to the species are`} listed below.` : ''}</p>`;
+  function bindInteractiveControls() {
+    const input = el.querySelector('#rep-species');
+    if (input) {
+      input.addEventListener('change', () => {
+        st.species = input.value.trim();
+        ctx.onSpeciesChange?.(st.species);
+        render();
+      });
+    }
+    const std = el.querySelector('#rep-standard');
+    if (std) {
+      std.addEventListener('change', (e) => {
+        st.standard = e.target.value;
+        render();
+      });
+    }
+  }
+
+  function setSpecies(text) {
+    st.species = text || '';
+    render();
+  }
+
+  function setContext(newContext) {
+    st.context = newContext || null;
+    render();
+  }
+
+  function setNerdMode(on) {
+    const next = !!on;
+    if (st.nerd === next) return;
+    st.nerd = next;
+    render();
+  }
+
+  function groupPointFound(found) {
+    const entries = [];
+    const sets = new Map();
+    for (const m of found) {
+      const k = m.together ? `${m.template}|${m.together.note}` : null;
+      if (k && sets.has(k)) { sets.get(k).push(m); continue; }
+      const e = [m];
+      if (k) sets.set(k, e);
+      entries.push(e);
+    }
+    return entries;
+  }
+
+  function render() {
+    const d = computeDerived();
+    if (st.nerd) renderNerd(d);
+    else renderSimple(d);
+    bindInteractiveControls();
+    emitCsv(d.species, d.evByGene, d.evByMut);
+  }
+
+  function renderSimple(d) {
+    const { species, intrinsic, acquired, groups, pointEv } = d;
+    const foundMuts = pointEv?.found || [];
+    const mutEntries = groupPointFound(foundMuts);
+    const vfHits = model.vfRan ? model.vf : [];
+
+    // Concise summary headline
+    const counts = [];
+    if (model.amrRan.length && acquired.length) {
+      counts.push(`${acquired.length} resistance gene${acquired.length === 1 ? '' : 's'}`);
+    }
+    if (mutEntries.length) {
+      counts.push(`${foundMuts.length} point mutation${foundMuts.length === 1 ? '' : 's'}`);
+    }
+    if (vfHits.length) {
+      counts.push(`${vfHits.length} virulence factor${vfHits.length === 1 ? '' : 's'}`);
+    }
+    let headline;
+    if (counts.length) headline = counts.join(' · ');
+    else if (model.failed.length && !model.amrRan.length && !model.vfRan) headline = 'Analysis failed';
+    else if (model.amrRan.length || model.point) headline = 'No resistance genes found';
+    else headline = 'No virulence factors found';
+
+    // High-signal status chips only when noteworthy
+    const chips = [];
+    if (model.failed.length) {
+      chips.push(`<span class="simple-chip is-bad">${esc(model.failed.join(' and '))} failed · enable Nerd mode for log</span>`);
+    }
+    if (ctx.qc && ctx.qc.tone !== 'ok') {
+      chips.push(`<span class="simple-chip is-${esc(ctx.qc.tone)}">QC: ${esc(ctx.qc.text)}</span>`);
+    }
+    if (ctx.host) {
+      if (ctx.host.stats) {
+        const s = ctx.host.stats;
+        const removed = s.readsIn - s.readsOut;
+        const p = s.readsIn ? removed / s.readsIn : 0;
+        const share = p > 0 && p < 0.001 ? '<0.1%' : (100 * p).toFixed(1) + '%';
+        chips.push(`<span class="simple-chip">${esc(share)} human reads removed</span>`);
       } else {
-        html += '<div class="rep-classes">';
-        for (const grp of groups) {
-          html += `<div class="rep-class"><h4 class="rep-class-name">${esc(grp.g.label)}</h4><div class="rep-genes">`;
-          for (const item of grp.items) html += geneRow(grp, item, species, evByGene.get(item.e));
-          html += '</div></div>';
-        }
-        html += '</div>';
+        chips.push('<span class="simple-chip is-warn">Human read removal failed</span>');
       }
-      html += cabbageStatus(species, evByGene, acquired.length > 0);
+    }
+    if (pointEv?.speciesMatch?.total && pointEv.speciesMatch.matched < pointEv.speciesMatch.total / 2) {
+      chips.push(`<span class="simple-chip is-warn">Low ${esc(shortSpecies(pointEv.label))} gene match (${pointEv.speciesMatch.matched}/${pointEv.speciesMatch.total})</span>`);
+    }
+    const statusText = st.species && st.assoc && !species ? 'not in CABBAGE' : '';
+
+    let html = `<article class="simple-report" aria-labelledby="rep-title">
+      <header class="simple-head">
+        <h2 class="simple-headline" id="rep-title">${esc(headline)}</h2>
+        <div class="simple-species">
+          <label for="rep-species">Species</label>
+          <input type="text" class="rep-species-input" id="rep-species" list="species-list" autocomplete="off" spellcheck="false" placeholder="Optional (e.g. S. aureus)" value="${esc(st.species)}" aria-label="Species">
+          <span class="print-only rep-species-print">${esc(st.species || 'not given')}</span>
+          ${statusText ? `<span class="rep-species-status">${esc(statusText)}</span>` : ''}
+        </div>
+        ${chips.length ? `<div class="simple-chips">${chips.join('')}</div>` : ''}
+      </header>`;
+
+    const hasPrimary = acquired.length > 0 || mutEntries.length > 0 || vfHits.length > 0;
+
+    if (acquired.length) {
+      html += '<section class="simple-sec"><h3 class="simple-sec-title">Resistance genes</h3>';
+      for (const grp of groups) {
+        html += `<div class="simple-group"><div class="simple-group-name">${esc(grp.g.label)}</div><div class="simple-list">`;
+        for (const item of grp.items) {
+          const e = item.e;
+          const drugs = antibioticPhrase(grp.g.key, item.abs);
+          const drugTxt = drugs ? cap1(drugs) : 'Antibiotics not listed';
+          const gCtx = lookupGeneContext(st.context, e.best.db, e.best.template);
+          const ctxSummary = gCtx ? describeGeneContext(gCtx, st.context?.idToMeta) : null;
+          const ctxBadge = ctxSummary?.classification?.badge && ctxSummary.classification.badge !== 'unclassified'
+            ? ctxBadgeHtml(ctxSummary)
+            : '';
+          const tags = [
+            e.tag ? `<span class="rep-tag">${esc(e.tag)}</span>` : '',
+            ctxBadge,
+            e.warnings.length ? '<span class="rep-tag rep-tag-warn">check alignment</span>' : '',
+          ].filter(Boolean).join('');
+          html += `<button type="button" class="simple-row gene-btn" data-sec="${e.best.section}" data-template="${esc(e.best.template)}">`
+            + `<span class="simple-row-main"><span class="simple-row-top"><span class="simple-gene">${esc(e.gene)}</span>${tags}</span>`
+            + `<span class="simple-sub">${esc(drugTxt)}</span></span>${ROW_CHEV}</button>`;
+        }
+        html += '</div></div>';
+      }
       html += '</section>';
-      html += pointSection(species, evByMut);
+    }
+
+    if (mutEntries.length) {
+      html += '<section class="simple-sec"><h3 class="simple-sec-title">Point mutations</h3><div class="simple-list">';
+      for (const e of mutEntries) {
+        const m = e[0];
+        const label = e.length > 1 ? `${m.gene} (${e.length} mutations)` : mutationLabel(m);
+        html += `<button type="button" class="simple-row gene-btn" data-sec="${model.point.section}" data-template="${esc(m.template)}">`
+          + `<span class="simple-row-main"><span class="simple-row-top"><span class="simple-gene">${esc(label)}</span></span>`
+          + `<span class="simple-sub">${esc(mutationDrugs(m))}</span></span>${ROW_CHEV}</button>`;
+      }
+      html += '</div></section>';
+    }
+
+    if (vfHits.length) {
+      const cats = new Map();
+      for (const h of vfHits) {
+        const cat = h.vf?.category || 'Other';
+        if (!cats.has(cat)) cats.set(cat, []);
+        if (!cats.get(cat).some(x => x.name === h.name)) cats.get(cat).push(h);
+      }
+      const rank = (c) => { const i = VF_ORDER.indexOf(c); return i < 0 ? VF_ORDER.length : i; };
+      const ordered = [...cats.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]));
+      html += '<section class="simple-sec"><h3 class="simple-sec-title">Virulence factors</h3>';
+      for (const [cat, hits] of ordered) {
+        html += `<div class="simple-group"><div class="simple-group-name">${esc(cat)}</div><div class="simple-vf-grid">`;
+        for (const h of hits) {
+          const factor = h.vf?.factor && h.vf.factor !== h.name ? `<span class="simple-vf-factor">${esc(h.vf.factor)}</span>` : '';
+          html += `<button type="button" class="simple-vf-btn gene-btn" data-sec="${h.section}" data-template="${esc(h.template)}"><span>${esc(h.name)}</span>${factor}</button>`;
+        }
+        html += '</div></div>';
+      }
+      html += '</section>';
+    }
+
+    if (!hasPrimary && !model.failed.length) {
+      const emptyMsg = model.amrRan.length
+        ? 'No acquired resistance genes or mutations were detected.'
+        : 'No virulence factors were detected.';
+      html += `<p class="simple-empty">${esc(emptyMsg)}</p>`;
+    }
+
+    // Secondary findings stay collapsed unless there are no primary hits.
+    const openSecondary = !hasPrimary ? ' open' : '';
+
+    if (intrinsic.size) {
+      const entries = [...intrinsic.keys()].sort((a, b) => a.gene.localeCompare(b.gene, 'en', { sensitivity: 'base' }));
+      html += `<details class="simple-fold"${openSecondary}><summary><span class="ev-name">Intrinsic genes (${entries.length})</span><span class="ev-meta">natural to ${esc(shortSpecies(species || st.species))}</span></summary><div class="simple-list">`;
+      for (const e of entries) {
+        const groupsOf = [...new Set(e.classes.map(t => classGroup(t).key))];
+        const drugs = groupsOf.map(key => antibioticPhrase(key, e.antibiotics)).filter(Boolean).join('; ');
+        html += `<button type="button" class="simple-row gene-btn" data-sec="${e.best.section}" data-template="${esc(e.best.template)}">`
+          + `<span class="simple-row-main"><span class="simple-row-top"><span class="simple-gene">${esc(e.gene)}</span><span class="rep-tag rep-tag-muted">intrinsic</span></span>`
+          + `<span class="simple-sub">${esc(drugs ? cap1(drugs) : 'Antibiotics not listed')}</span></span>${ROW_CHEV}</button>`;
+      }
+      html += '</div></details>';
+    }
+
+    if (model.partial.length) {
+      const hits = model.partial.slice().sort((a, b) => (b.coverage ?? 0) - (a.coverage ?? 0) || a.name.localeCompare(b.name));
+      const tag = (h) => (h.by === 'stop' ? 'stop codon' : h.by === 'frameshift' ? 'frameshift' : 'partial');
+      html += `<details class="simple-fold"${openSecondary}><summary><span class="ev-name">Partial genes (${hits.length})</span><span class="ev-meta">incomplete or truncated</span></summary><div class="simple-list">`;
+      for (const h of hits.slice(0, 15)) {
+        const sub = h.coverage != null && h.identity != null
+          ? `${h.coverage.toFixed(0)}% coverage · ${h.identity.toFixed(1)}% identity`
+          : fmtPartial(h);
+        html += `<button type="button" class="simple-row gene-btn" data-sec="${h.section}" data-template="${esc(h.template)}">`
+          + `<span class="simple-row-main"><span class="simple-row-top"><span class="simple-gene">${esc(h.name)}</span><span class="rep-tag rep-tag-muted">${tag(h)}</span></span>`
+          + `<span class="simple-sub">${esc(sub)}</span></span>${ROW_CHEV}</button>`;
+      }
+      html += '</div></details>';
+    }
+
+    if (model.otherCard.length) {
+      const hits = model.otherCard.slice().sort((a, b) => a.name.localeCompare(b.name));
+      html += `<details class="simple-fold"${openSecondary}><summary><span class="ev-name">Other CARD matches (${hits.length})</span><span class="ev-meta">efflux &amp; regulators</span></summary><div class="simple-fold-body"><div class="simple-vf-grid">`;
+      for (const h of hits.slice(0, 20)) {
+        html += `<button type="button" class="simple-vf-btn gene-btn" data-sec="${h.section}" data-template="${esc(h.template)}"><span>${esc(h.name)}</span></button>`;
+      }
+      html += '</div></div></details>';
+    }
+
+    html += '<p class="simple-hint">Click any gene for details, or turn on Nerd mode for full stats, tables, and logs.</p>';
+    html += '</article>';
+    el.innerHTML = html;
+  }
+
+  function renderNerd(d) {
+    const { species, intrinsic, acquired, groups, evByGene, evByMut, pointEv } = d;
+    const sample = ctx.sampleName || 'sample';
+    const dbs = ctx.results.map(r => DB_NAMES[r.database] || r.dbLabel).join(', ');
+    const th = ctx.thresholds;
+    const standardOptions = Object.entries(STANDARDS)
+      .map(([k, s]) => `<option value="${k}" title="${esc(s.detail)}"${k === st.standard ? ' selected' : ''}>${esc(s.label)}</option>`).join('');
+    const showStd = !!(st.assoc && st.assoc.standards.length > 1 && species);
+    const facts = [
+      ['Species', `<input type="text" class="rep-species-input" id="rep-species" list="species-list" autocomplete="off" spellcheck="false" placeholder="Enter species (optional)" value="${esc(st.species)}" aria-label="Species"><span class="print-only rep-species-print">${esc(st.species || 'not given')}</span><span class="rep-species-status">${esc(st.species && st.assoc && !species ? 'not in CABBAGE' : '')}</span>`],
+      ['Reads', esc([READ_TYPES[ctx.readType], (ctx.inputNames || []).join(', ')].filter(Boolean).join(' · '))],
+      ['Databases', esc(dbs) + (th ? ` · ${esc(describeThresholds(th))}` : '')],
+      ['Breakpoints', `<select id="rep-standard" class="rep-standard" aria-label="Breakpoint standard for the CABBAGE rates">${standardOptions}</select><span class="print-only rep-standard-print">${esc(STANDARDS[st.standard]?.label || st.standard)}</span>`, 'rep-fact-standard', !showStd],
+    ];
+    if (ctx.qc) facts.push(['Read quality', `<span class="qc-${esc(ctx.qc.tone)}">${esc(ctx.qc.text)}</span>`]);
+    if (ctx.host) facts.push(['Human reads', hostFact(ctx.host)]);
+    facts.push(['Genomic context', contextFact(st.context), 'rep-fact-context', !st.context]);
+    facts.push(['Analyzed', esc(analyzedWhen)]);
+
+    let bodyHtml = '';
+    if (model.amrRan.length) {
+      bodyHtml += '<section class="rep-sec"><h3 class="rep-sec-title">Resistance genes found</h3>';
+      if (!acquired.length) {
+        bodyHtml += `<p class="rep-empty">No acquired resistance genes were found with ${esc(model.amrRan.join(' and '))}.${intrinsic.size ? ` ${intrinsic.size === 1 ? 'One gene natural to the species is' : `${intrinsic.size} genes natural to the species are`} listed below.` : ''}</p>`;
+      } else {
+        bodyHtml += '<div class="rep-classes">';
+        for (const grp of groups) {
+          bodyHtml += `<div class="rep-class"><h4 class="rep-class-name">${esc(grp.g.label)}</h4><div class="rep-genes">`;
+          for (const item of grp.items) bodyHtml += geneRow(grp, item, species, evByGene.get(item.e));
+          bodyHtml += '</div></div>';
+        }
+        bodyHtml += '</div>';
+      }
+      bodyHtml += cabbageStatus(species, evByGene, acquired.length > 0);
+      bodyHtml += '</section>';
+      bodyHtml += pointSection(species, evByMut);
 
       const found = new Set(groups.map(g => g.g.key));
       const missing = CLASS_GROUPS.filter(g => !found.has(g.key));
-      // Classes of the point mutations found, which the list still names:
-      // it is about acquired genes.
       const byMutation = [...new Set((pointEv?.found || []).flatMap(m => m.classes.map(t => classGroup(t))).filter(g => missing.includes(g)))];
-      html += `<section class="rep-sec"><h3 class="rep-sec-title">${acquired.length ? 'No acquired resistance gene found for' : 'Classes checked'}</h3>
+      bodyHtml += `<section class="rep-sec"><h3 class="rep-sec-title">${acquired.length ? 'No acquired resistance gene found for' : 'Classes checked'}</h3>
         <p class="rep-none">${missing.map(g => esc(g.hint ? `${g.label} (${g.hint})` : g.label)).join(' · ')}</p>
         ${byMutation.length ? `<p class="rep-caveat">${esc(cap1(andWords(byMutation.map(g => g.label.toLowerCase()))))} ${byMutation.length === 1 ? 'has' : 'have'} point mutations, above.</p>` : ''}
         <p class="rep-caveat">${esc(chromosomalCaveat())}</p>
       </section>`;
 
-      if (intrinsic.size) html += intrinsicSection(intrinsic, species);
-      if (model.partial.length) html += partialSection();
-      if (model.otherCard.length) html += otherCardSection();
+      if (intrinsic.size) bodyHtml += intrinsicSection(intrinsic, species);
+      if (model.partial.length) bodyHtml += partialSection();
+      if (model.otherCard.length) bodyHtml += otherCardSection();
     } else if (model.amrFailed) {
-      html += '<section class="rep-sec"><h3 class="rep-sec-title">Resistance genes</h3><p class="rep-empty">The resistance database run failed. Open the Run log below for details.</p></section>';
-      html += pointSection(species, evByMut);
+      bodyHtml += '<section class="rep-sec"><h3 class="rep-sec-title">Resistance genes</h3><p class="rep-empty">The resistance database run failed. Open the Run log below for details.</p></section>';
+      bodyHtml += pointSection(species, evByMut);
     } else {
-      html += '<section class="rep-sec"><p class="rep-empty">Resistance genes were not screened: select ResFinder or CARD on the input page to include them.</p></section>';
-      html += pointSection(species, evByMut);
-      if (model.partial.length) html += partialSection();
+      bodyHtml += '<section class="rep-sec"><p class="rep-empty">Resistance genes were not screened: select ResFinder or CARD on the input page to include them.</p></section>';
+      bodyHtml += pointSection(species, evByMut);
+      if (model.partial.length) bodyHtml += partialSection();
     }
 
-    html += virulenceSection();
-    html += footer(evByGene.size > 0 || evByMut.size > 0);
-    body.innerHTML = html;
-    emitCsv(species, evByGene, evByMut);
+    bodyHtml += virulenceSection();
+    bodyHtml += footer(evByGene.size > 0 || evByMut.size > 0);
+
+    el.innerHTML = `
+      <article class="report" aria-labelledby="rep-title">
+        <header class="report-head">
+          <h2 class="report-title" id="rep-title">Results for ${esc(sample)}</h2>
+          ${model.failed.length ? `<p class="rep-alert">${esc(model.failed.join(' and '))} failed. Open the Run log below for details.</p>` : ''}
+          <dl class="report-facts">${facts.map(([k, v, id, hidden]) => `<div${id ? ` id="${id}"` : ''}${hidden ? ' hidden' : ''}><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+        </header>
+        <div class="report-body">${bodyHtml}</div>
+      </article>`;
+  }
+
+  // Gene-level summary for the in-window gene detail view (display name,
+  // drug classes, CABBAGE tested-resistance text, and genomic context summary).
+  function getGeneInfo(section, template) {
+    const d = computeDerived();
+    if (model.point && model.point.section === section && model.point.ev) {
+      const ev = model.point.ev;
+      const g = ev.genes.find(x => x.template === template);
+      const on = (m) => (g?.rna ? m.locus === g.locus : m.template === template);
+      const foundOn = ev.found.filter(on);
+      const otherOn = (ev.otherChanges || []).filter(on);
+      const cabbageHtml = [];
+      if (d.species) {
+        const seen = new Set();
+        for (const m of [...foundOn, ...otherOn]) {
+          const cab = d.evByMut.get(m);
+          if (cab && cab.rows.length && !seen.has(cab.symbol)) {
+            seen.add(cab.symbol);
+            cabbageHtml.push(evidenceText(d.species, cab, cab.rows));
+          }
+        }
+      }
+      const displayName = foundOn.length === 1 ? mutationLabel(foundOn[0]) : (g?.gene || template);
+      return { kind: 'point', displayName, species: d.species, cabbageHtml };
+    }
+    for (const e of model.genes.values()) {
+      const hit = e.hits.find(h => h.section === section && h.template === template)
+        || e.hits.find(h => h.template === template);
+      if (!hit) continue;
+      const ev = d.evByGene.get(e);
+      const cabbageHtml = (d.species && ev && ev.rows.length) ? [evidenceText(d.species, ev, ev.rows)] : [];
+      const gCtx = lookupGeneContext(st.context, e.best.db, e.best.template);
+      const ctxSummary = gCtx ? describeGeneContext(gCtx, st.context?.idToMeta) : null;
+      const seenCls = new Map();
+      for (const tok of e.classes) {
+        const cg = classGroup(tok);
+        if (!seenCls.has(cg.key)) seenCls.set(cg.key, { label: cg.label, abs: [] });
+        seenCls.get(cg.key).abs.push(...(e.byClass.get(tok) || []));
+      }
+      const drugGroups = [...seenCls.entries()].map(([key, v]) => ({
+        label: v.label,
+        drugs: cap1(antibioticPhrase(key, v.abs) || 'Antibiotics not listed'),
+      }));
+      return {
+        kind: 'gene',
+        displayName: e.gene,
+        tag: e.tag || null,
+        intrinsicNote: d.intrinsic.get(e) || null,
+        drugGroups,
+        cabbageHtml,
+        ctxSummary,
+        mergedDbs: [...new Set(e.hits.map(h => h.dbLabel))],
+      };
+    }
+    const partialHit = model.partial.find(h => h.section === section && h.template === template);
+    if (partialHit) {
+      return {
+        kind: 'partial',
+        displayName: partialHit.name,
+        tag: partialHit.by === 'stop' ? 'stop codon' : partialHit.by === 'frameshift' ? 'frameshift' : 'partial',
+        partialSummary: fmtPartial(partialHit),
+      };
+    }
+    const otherHit = [...model.vf, ...model.otherCard].find(h => h.section === section && h.template === template);
+    return { kind: 'hit', displayName: otherHit?.name || template };
   }
 
   // Whether resistance from the chromosome was checked, for the classes
@@ -806,7 +1060,7 @@ export function mountReport(el, ctx) {
     ctx.onCsv('cabbage_predictions.csv', lines.join('\n') + '\n');
   }
 
-  return { setSpecies, setContext };
+  return { setSpecies, setContext, setNerdMode, getGeneInfo };
 }
 
 function contextFact(c) {

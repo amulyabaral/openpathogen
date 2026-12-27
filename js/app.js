@@ -1,7 +1,7 @@
 import { initWasm, setLogCallback, formatBytes, isDatabaseCached, preloadDatabase } from './wasm-runtime.js';
 import { loadPhenotypesDB, parseResFile } from './resfinder-db.js';
 import { cacheDBFile, getCachedDBFile, getCachedDBKeys, clearDBCache } from './db.js';
-import { openGeneViewer } from './gene-view.js';
+import { renderGeneView } from './gene-view.js';
 import { fetchAssetWithProgress } from './assets.js';
 import { lookupRun } from './fetch-run.js';
 import { loadAssociations, resolveSpecies } from './cabbage.js';
@@ -50,11 +50,16 @@ const state = {
   runContext: true,    // reconstruct certified flanking DNA + GFA with ARGjacent (paired-end, default: on)
   flankCached: false,  // the 3-layer flank annotation DB is in the IndexedDB cache
   keepIntermediates: false, // compress & retain fastp/Deacon .fastq.gz for download (off by default for speed)
+  nerdMode: false,    // simplified results by default; Nerd mode shows full report details, tables, QC & logs
 };
 
 // The results on screen: files for the ZIP, the report (for species
 // changes), and the sample name for the printed report's title.
 let current = null;
+let runCounter = 0;
+let activeGeneView = null;
+let currentGeneRef = null; // { sec, template } while viewing a gene in-window
+let resultsScrollTop = 0;
 let activeTmpRun = null;
 
 function releaseActiveTmpRun() {
@@ -127,13 +132,18 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('run-accession')?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') doFetchRun();
   });
-  document.getElementById('btn-back')?.addEventListener('click', () => goBack());
+  document.getElementById('res-back')?.addEventListener('click', () => goBack());
+  document.getElementById('btn-nerd-mode')?.addEventListener('click', () => setNerdMode(!state.nerdMode));
   document.getElementById('btn-print')?.addEventListener('click', () => window.print());
   document.getElementById('btn-zip')?.addEventListener('click', downloadZip);
   document.getElementById('btn-hamr')?.addEventListener('click', downloadHamronized);
   document.getElementById('btn-clear-cache')?.addEventListener('click', clearCachedData);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && currentView === 'gene' && !state.running) goBack();
+  });
   setupPrint();
   setupLogsToggle();
+  syncNerdModeUi();
   applyReadType();
   applyViewState('wizard', 'reads', 'none');
 
@@ -213,11 +223,30 @@ const STEP_LABELS = {
   review: 'Review & run',
 };
 
-let currentView = 'wizard'; // 'wizard' | 'results'
+let currentView = 'wizard'; // 'wizard' | 'results' | 'gene'
 let currentStep = 'reads';
 let navSeq = 0;
-let navStack = [{ seq: 0, view: 'wizard', step: 'reads' }];
+let navStack = [{ seq: 0, view: 'wizard', step: 'reads', runId: 0, gene: null }];
 let navCursor = 0;
+
+function setNerdMode(on) {
+  const next = !!on;
+  if (state.nerdMode === next) return;
+  state.nerdMode = next;
+  syncNerdModeUi();
+  current?.report?.setNerdMode?.(next);
+  activeGeneView?.setNerdMode?.(next);
+}
+
+function syncNerdModeUi() {
+  const card = document.getElementById('results-card');
+  const btn = document.getElementById('btn-nerd-mode');
+  if (card) card.classList.toggle('is-nerd', state.nerdMode);
+  if (btn) {
+    btn.classList.toggle('is-on', state.nerdMode);
+    btn.setAttribute('aria-pressed', String(state.nerdMode));
+  }
+}
 
 function needsIntermediatesStep() {
   return (state.runFastp && state.readType !== 'nanopore') || state.removeHost;
@@ -266,10 +295,10 @@ function clampValidStep(step) {
 
 function initHistory() {
   navSeq = 0;
-  navStack = [{ seq: 0, view: 'wizard', step: 'reads' }];
+  navStack = [{ seq: 0, view: 'wizard', step: 'reads', runId: 0, gene: null }];
   navCursor = 0;
   try {
-    history.replaceState({ op: true, seq: 0, view: 'wizard', step: 'reads' }, '');
+    history.replaceState({ op: true, seq: 0, view: 'wizard', step: 'reads', runId: 0, gene: null }, '');
   } catch (_) {}
 
   window.addEventListener('popstate', (e) => {
@@ -280,6 +309,7 @@ function initHistory() {
     }
     let targetView = 'wizard';
     let targetStep = 'reads';
+    let targetGene = null;
     let dir = 'back';
 
     if (st && st.op) {
@@ -290,46 +320,68 @@ function initHistory() {
       }
       targetView = st.view || 'wizard';
       targetStep = st.step || 'reads';
+      targetGene = st.gene || null;
     } else {
       navCursor = 0;
     }
 
-    if (targetView === 'results' && !current) {
+    if ((targetView === 'results' || targetView === 'gene') && !current) {
       targetView = 'wizard';
       targetStep = readsReady() ? 'review' : 'reads';
+      targetGene = null;
+    }
+    if (targetView === 'gene') {
+      const validRun = st?.runId === current?.runId;
+      const validSec = targetGene && current?.results?.[targetGene.sec];
+      if (!validRun || !validSec) {
+        targetView = 'results';
+        targetGene = null;
+      }
     }
     if (targetView === 'wizard') {
       const clamped = clampValidStep(targetStep);
       if (clamped !== targetStep) {
         targetStep = clamped;
         try {
-          history.replaceState({ op: true, seq: st?.seq ?? 0, view: 'wizard', step: targetStep }, '');
+          history.replaceState({ op: true, seq: st?.seq ?? 0, view: 'wizard', step: targetStep, runId: 0, gene: null }, '');
         } catch (_) {}
       }
     }
-    applyViewState(targetView, targetStep, dir);
+    applyViewState(targetView, targetStep, dir, targetGene);
   });
 }
 
-function pushNav(view, step, dir = 'fwd') {
-  if (view === currentView && (view === 'results' || step === currentStep)) {
-    applyViewState(view, step, 'none');
+function pushNav(view, step, dir = 'fwd', gene = null) {
+  const sameGene = view === 'gene' && currentView === 'gene'
+    && currentGeneRef?.sec === gene?.sec && currentGeneRef?.template === gene?.template;
+  if (sameGene || (view === currentView && (view === 'results' || (view === 'wizard' && step === currentStep)))) {
+    applyViewState(view, step, 'none', gene);
     return;
   }
   const seq = ++navSeq;
+  const runId = (view === 'results' || view === 'gene') ? (current?.runId || 0) : 0;
   navStack = navStack.slice(0, navCursor + 1);
-  navStack.push({ seq, view, step });
+  navStack.push({ seq, view, step, runId, gene });
   navCursor = navStack.length - 1;
   try {
-    history.pushState({ op: true, seq, view, step }, '');
+    history.pushState({ op: true, seq, view, step, runId, gene }, '');
   } catch (_) {}
-  applyViewState(view, step, dir);
+  applyViewState(view, step, dir, gene);
+}
+
+function openGeneRoute(sec, template) {
+  if (!current || !current.results?.[sec] || !template) return;
+  pushNav('gene', 'review', 'fwd', { sec, template });
 }
 
 function goBack() {
   if (state.running || state.loadingReads) return;
   if (navCursor > 0) {
     history.back();
+    return;
+  }
+  if (currentView === 'gene') {
+    applyViewState('results', 'review', 'back');
     return;
   }
   if (currentView === 'results') {
@@ -353,14 +405,102 @@ function goForward() {
   if (next) pushNav('wizard', next, 'fwd');
 }
 
-function applyViewState(view, step, dir = 'none') {
-  currentView = view;
+function animateResultsView(el, dir) {
+  if (!el || dir === 'none') return;
+  el.classList.remove('wiz-in-fwd', 'wiz-in-back');
+  void el.offsetWidth;
+  el.classList.add(dir === 'back' ? 'wiz-in-back' : 'wiz-in-fwd');
+}
+
+function mountGeneDetail(sec, template) {
+  const detailEl = document.getElementById('gene-detail');
+  if (!detailEl || !current) return false;
+  const r = current.results?.[sec];
+  if (!r) return false;
+  activeGeneView?.destroy();
+  activeGeneView = null;
+  detailEl.innerHTML = '';
+
+  const extras = current.report?.getGeneInfo?.(sec, template) || null;
+  let row = null;
+  let gene = null;
+  let point = null;
+  let ctx = null;
+  if (r.database === 'pointfinder') {
+    row = r.resTable ? parseResFile(r.resTable).rows.find(x => String(x.Template).trim() === template) : null;
+    point = pointGene(r.pointfinder, template);
+  } else {
+    gene = geneOf(r, current.thresholds, template);
+    row = gene?.row || (r.resTable ? parseResFile(r.resTable).rows.find(x => x.Template === template) : null);
+    ctx = row ? lookupGeneContext(current.context, r.database, row.Template) : null;
+  }
+  if (!row) return false;
+
+  activeGeneView = renderGeneView(detailEl, {
+    row, result: r, gene, point, context: ctx, extras,
+    nerdMode: state.nerdMode,
+    onRequestNerdTab: (tab) => {
+      if (!state.nerdMode) setNerdMode(true);
+      activeGeneView?.activateTab?.(tab);
+    },
+  });
+  const titleEl = document.getElementById('res-title');
+  if (titleEl) titleEl.textContent = extras?.displayName || row.Template;
+  return true;
+}
+
+function applyViewState(view, step, dir = 'none', gene = null) {
+  const prevView = currentView;
   const ws = document.getElementById('workspace');
-  if (view === 'results') {
+  const overviewEl = document.getElementById('results');
+  const detailEl = document.getElementById('gene-detail');
+  const footEl = document.getElementById('res-foot');
+  const backLabelEl = document.getElementById('res-back-label');
+  const titleEl = document.getElementById('res-title');
+
+  if (prevView === 'results' && view === 'gene' && overviewEl) {
+    resultsScrollTop = overviewEl.scrollTop;
+  }
+
+  currentView = view;
+
+  if (view === 'gene' && gene) {
+    currentGeneRef = gene;
     ws?.classList.add('show-results');
+    if (overviewEl) overviewEl.hidden = true;
+    if (detailEl) detailEl.hidden = false;
+    if (footEl) footEl.hidden = true;
+    if (backLabelEl) backLabelEl.textContent = 'Results';
+    const mounted = mountGeneDetail(gene.sec, gene.template);
+    if (!mounted) {
+      applyViewState('results', 'review', 'none');
+      return;
+    }
+    animateResultsView(detailEl, dir);
     window.scrollTo(0, 0);
     return;
   }
+
+  activeGeneView?.destroy();
+  activeGeneView = null;
+  currentGeneRef = null;
+  if (detailEl) {
+    detailEl.hidden = true;
+    detailEl.innerHTML = '';
+  }
+
+  if (view === 'results') {
+    ws?.classList.add('show-results');
+    if (overviewEl) overviewEl.hidden = false;
+    if (footEl) footEl.hidden = false;
+    if (backLabelEl) backLabelEl.textContent = 'Inputs';
+    if (titleEl) titleEl.textContent = current?.sampleName || 'Results';
+    if (prevView === 'gene') animateResultsView(overviewEl, dir);
+    if (overviewEl) overviewEl.scrollTop = prevView === 'gene' ? resultsScrollTop : 0;
+    window.scrollTo(0, 0);
+    return;
+  }
+
   ws?.classList.remove('show-results');
   const prevStep = currentStep;
   currentStep = step;
@@ -1656,7 +1796,12 @@ async function doRun() {
   updateRunButton();
   setRunning(true);
   term.clear();
+  activeGeneView?.destroy();
+  activeGeneView = null;
+  currentGeneRef = null;
   document.getElementById('results').innerHTML = '';
+  const detailEl = document.getElementById('gene-detail');
+  if (detailEl) { detailEl.innerHTML = ''; detailEl.hidden = true; }
   const hint = document.getElementById('run-hint');
   if (hint) hint.classList.remove('is-error');
   let runError = null;
@@ -1897,7 +2042,8 @@ function renderComprehensive({ qc, qcHtml, qcReads, host, context, analysisFiles
   if (resLog && term.el) {
     for (const child of term.el.childNodes) resLog.appendChild(child.cloneNode(true));
   }
-  current = { dlFiles, sampleName, report: null, hamronizedTsv: hamronizedTsvText, context: context || null, analysisFiles, results, thresholds };
+  resultsScrollTop = 0;
+  current = { runId: ++runCounter, dlFiles, sampleName, report: null, hamronizedTsv: hamronizedTsvText, context: context || null, analysisFiles, results, thresholds };
 
   bindArgjacentCard(area);
 
@@ -1935,24 +2081,26 @@ function renderComprehensive({ qc, qcHtml, qcReads, host, context, analysisFiles
   }
 
   // ── The report ──
-  const openHit = (section, template) => {
-    const r = results[section];
-    if (r?.database === 'pointfinder') { openPointGene(r, template); return; }
-    const gene = r ? geneOf(r, thresholds, template) : null;
-    const row = gene?.row || (r?.resTable ? parseResFile(r.resTable).rows.find(x => x.Template === template) : null);
-    if (row) openGeneViewer(row, r, gene, null, lookupGeneContext(current?.context, r.database, row.Template));
-  };
+  const openHit = (section, template) => openGeneRoute(section, template);
   current.report = mountReport(area.querySelector('#report'), {
     results, readType, inputNames, sampleName, thresholds,
     qc: runQc ? { tone: verdict.tone, text: verdict.text } : null,
     host: removeHost ? { stats: host?.stats || null, error: host?.error || null } : null,
     context: context || null,
     species: state.species,
+    nerdMode: state.nerdMode,
     pointRun,
     onSpeciesChange: (text) => setSpecies(text, false),
     onCsv: (name, text) => {
       if (text == null) delete dlFiles[name];
       else dlFiles[name] = { data: new TextEncoder().encode(text), binary: true };
+    },
+    onCabbageLoaded: () => {
+      if (currentView === 'gene' && currentGeneRef) {
+        const prevTab = activeGeneView?.getActiveTab?.();
+        mountGeneDetail(currentGeneRef.sec, currentGeneRef.template);
+        if (prevTab && prevTab !== 'overview') activeGeneView?.activateTab?.(prevTab);
+      }
     },
     openHit,
     log: (msg, level) => term.push(msg, level),
@@ -1964,8 +2112,8 @@ function renderComprehensive({ qc, qcHtml, qcReads, host, context, analysisFiles
     if (!section) return;
     bindSort(section);
     bindColumnResize(section);
-    if (r.database === 'pointfinder') bindTemplateViewer(section, r);
-    else bindGeneViewer(section, r, thresholds);
+    if (r.database === 'pointfinder') bindTemplateViewer(section, i, r);
+    else bindGeneViewer(section, i, r);
   });
 
   // Keep each table to its top 5 rows until the user asks for more. Sorting
@@ -2017,7 +2165,9 @@ function setupPrint() {
   let restore = null;
   window.addEventListener('beforeprint', () => {
     if (!current || !document.getElementById('workspace').classList.contains('show-results')) return;
-    const closed = [...document.querySelectorAll('#results details:not([open])')];
+    const closed = state.nerdMode && currentView === 'results'
+      ? [...document.querySelectorAll('#results .evidence details:not([open])')]
+      : [];
     closed.forEach(d => { d.open = true; });
     const title = document.title;
     document.title = `openpathogen report - ${current.sampleName}`;
@@ -2068,17 +2218,16 @@ function geneOf(result, thresholds, template) {
   return genes.find(g => g.template === template) || genes.find(g => g.members.some(m => m.template === template)) || null;
 }
 
-// Open the per-gene viewer when a row is clicked, or when its gene button
-// is activated from the keyboard (the button's click bubbles to the row).
-function bindGeneViewer(area, result, thresholds) {
+// Open the per-gene viewer inside the results window when a row is clicked,
+// or when its gene button is activated from the keyboard.
+function bindGeneViewer(area, sectionIndex, result) {
   if (!result.resTable) return;
   area.querySelectorAll('tr[data-template]').forEach(tr => {
     tr.addEventListener('click', (e) => {
       if (e.target.closest('a')) return; // links (CARD ARO) open on their own
       // Don't hijack a text selection drag.
       if (window.getSelection && String(window.getSelection()).length) return;
-      const gene = geneOf(result, thresholds, tr.dataset.template);
-      if (gene) openGeneViewer(gene.row, result, gene, null, lookupGeneContext(current?.context, result.database, gene.row.Template));
+      openGeneRoute(sectionIndex, tr.dataset.template);
     });
   });
 }
@@ -2226,22 +2375,16 @@ function bindArgjacentCard(area) {
   });
 }
 
-// PointFinder's rows open the gene viewer on the template itself, with what
-// PointFinder read on it.
-function bindTemplateViewer(area, result) {
+// PointFinder's rows open the gene viewer inside the results window.
+function bindTemplateViewer(area, sectionIndex, result) {
   if (!result.resTable) return;
   area.querySelectorAll('tr[data-template]').forEach(tr => {
     tr.addEventListener('click', (e) => {
       if (e.target.closest('a')) return;
       if (window.getSelection && String(window.getSelection()).length) return;
-      openPointGene(result, tr.dataset.template);
+      openGeneRoute(sectionIndex, tr.dataset.template);
     });
   });
-}
-
-function openPointGene(result, template) {
-  const row = result.resTable ? parseResFile(result.resTable).rows.find(r => String(r.Template).trim() === template) : null;
-  if (row) openGeneViewer(row, result, null, pointGene(result.pointfinder, template));
 }
 
 // A PointFinder gene for the viewer: its listed positions, how many were

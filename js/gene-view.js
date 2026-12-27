@@ -17,17 +17,14 @@ import { STOP_LABELS, PAIR_TIER_LABELS, fmtBp } from './argjacent.js';
 
 // ── Public entry point ──
 
-// row: a parsed .res row (Template, Template_Identity, …, _phenotype).
-// result: the runAnalysis result (carries .files with the KMA outputs).
-// gene: the gene from hits.js the row belongs to, when there is one: its
-// numbers, warnings and notes, and for reads pooled from sister alleles the
-// pooled depth and consensus.
-// point: for a PointFinder reference gene, { rows, determined, rna,
-// mutations } (app.js pointGene): how many of its listed positions were
-// read, and the mutations found on it, shown instead of the alignment check
-// (a reference gene of the species is not a resistance gene to check).
-export function openGeneViewer(row, result, gene = null, point = null, context = null) {
-  if (!row || !row.Template) return;
+// Renders the per-gene detail viewer directly inside `container` (filling the
+// results card window rather than popping a modal overlay). Returns a small
+// controller { setNerdMode(on), activateTab(name), destroy() }.
+export function renderGeneView(container, {
+  row, result, gene = null, point = null, context = null, extras = null,
+  nerdMode = false, onRequestNerdTab = null,
+}) {
+  if (!container || !row || !row.Template) return null;
   const template = row.Template;
   const viz = getViz(result);
 
@@ -47,7 +44,10 @@ export function openGeneViewer(row, result, gene = null, point = null, context =
   const missing = ev?.missing?.map(g => g.extent) || [];
 
   const info = describeHit(template, result.database, row);
-  buildModal({ template, row, gene, point, context, info, dbLabel: result.dbLabel, consensus, alnBlock, depth, variants, missing, pooled });
+  return mountInWindow(container, {
+    template, row, gene, point, context, extras, info, dbLabel: result.dbLabel,
+    consensus, alnBlock, depth, variants, missing, pooled, nerdMode, onRequestNerdTab,
+  });
 }
 
 // The pooled consensus as a sequence (evidence.js consensusColumns shape),
@@ -133,101 +133,183 @@ function variantType(ref, alt) {
   return 'indel';
 }
 
-// ── Modal UI ──
+// ── In-window Gene Detail UI ──
 
-let activeOverlay = null;
-let lastFocus = null; // element to give focus back to when the dialog closes
+function ctxBadgeFromSummary(ctxSummary) {
+  const cls = ctxSummary?.classification;
+  if (!cls?.badge) return '';
+  const toneCls = cls.tone && cls.tone !== 'muted' ? ` rep-tag-ctx-${esc(cls.tone)}` : ' rep-tag-muted';
+  return `<span class="rep-tag${toneCls}">${esc(cls.badge)}</span>`;
+}
 
-function buildModal({ template, row, gene, point, context, info, dbLabel, consensus, alnBlock, depth, variants, missing = [], pooled = false }) {
-  closeViewer();
-
+function mountInWindow(container, {
+  template, row, gene, point, context, extras, info, dbLabel,
+  consensus, alnBlock, depth, variants, missing = [], pooled = false,
+  nerdMode = false, onRequestNerdTab = null,
+}) {
   const ctxSummarySpan = context ? certifiedSpanSummary(context) : null;
-  const haveAny = consensus || alnBlock || depth.length || variants.length || !!ctxSummarySpan;
   const meanDepth = depth.length ? depth.reduce((a, b) => a + b, 0) / depth.length : 0;
   const maxDepth = arrMax(depth);
-  // What the reads say about the gene (hits.js), or without it the
-  // alignment check alone (aln-check.js).
-  let checkLine;
+  const displayName = extras?.displayName || info.name;
+
+  let checkHtml = '';
+  let hasWarn = false;
   if (point) {
-    checkLine = `<p class="gv-check">PointFinder reads ${point.determined} of the ${point.rows} listed position${point.rows === 1 ? '' : 's'} of this gene${point.rna ? ', on the reads of all its copies together' : ''}.</p>`
+    checkHtml = `<p class="gv-check">PointFinder reads ${point.determined} of the ${point.rows} listed position${point.rows === 1 ? '' : 's'} of this gene${point.rna ? ', on the reads of all its copies together' : ''}.</p>`
       + (point.mutations.length
         ? point.mutations.map(m => `<p class="gv-check gv-check-warn">${esc(m.protein || m.name)}${m.codon ? ` (${esc(m.codon)})` : ''}: ${m.status === 'minority' ? `in ${Math.round(100 * m.share)}% of the reads` : m.status === 'needs' ? `found without ${esc(m.requires || 'the mutation PointFinder requires with it')}` : m.status === 'caution' ? 'found, but PointFinder lists it as under development and AMRFinderPlus does not curate it' : m.status === 'other' ? `a change at this codon that the table does not hold (it lists ${esc(listedAt(m))})` : 'found'}, ${m.depth}× depth. ${esc(m.antibiotics.join(', ') || 'No antibiotic listed')}.</p>`).join('')
         : '<p class="gv-check">No mutation from PointFinder’s table is in the reads.</p>');
   } else if (gene) {
     const ws = gene.warnings || [];
-    checkLine = ws.length
-      ? ws.map(w => `<p class="gv-check gv-check-warn">Alignment check: ${esc(w)}</p>`).join('')
-      : `<p class="gv-check">Alignment check: no stretch of the gene is missing or below 85% identity${gene.evidence?.translation?.status === 'complete' ? ', and its protein is complete' : ''}.</p>`;
-    checkLine += (gene.notes || []).map(n => `<p class="gv-check">${esc(n)}</p>`).join('');
+    hasWarn = ws.length > 0;
+    const alnLink = alnBlock ? ' <button type="button" class="gv-check-act" data-open-aln>View alignment</button>' : '';
+    checkHtml = ws.length
+      ? ws.map((w, idx) => `<p class="gv-check gv-check-warn">Alignment check: ${esc(w)}${idx === ws.length - 1 ? alnLink : ''}</p>`).join('')
+      : `<p class="gv-check gv-nerd-only">Alignment check: no stretch of the gene is missing or below 85% identity${gene.evidence?.translation?.status === 'complete' ? ', and its protein is complete' : ''}.</p>`;
+    checkHtml += (gene.notes || []).map(n => `<p class="gv-check">${esc(n)}</p>`).join('');
   } else {
     const check = alignmentCheck(alnBlock);
     const warning = alignmentWarning(check);
-    checkLine = !check ? ''
-      : warning ? `<p class="gv-check gv-check-warn">Alignment check: ${esc(warning)} The gene may be truncated or interrupted in this sample, or the reads there may come from a related sequence; see the Alignment tab.</p>`
-      : `<p class="gv-check">Alignment check: no stretch of the gene is missing or below 85% identity.</p>`;
+    hasWarn = !!warning;
+    const alnLink = alnBlock ? ' <button type="button" class="gv-check-act" data-open-aln>View alignment</button>' : '';
+    checkHtml = !check ? ''
+      : warning ? `<p class="gv-check gv-check-warn">Alignment check: ${esc(warning)}${alnLink}</p>`
+      : '<p class="gv-check gv-nerd-only">Alignment check: no stretch of the gene is missing or below 85% identity.</p>';
   }
 
-  const overlay = document.createElement('div');
-  overlay.className = 'gv-overlay';
-  overlay.innerHTML = `
-    <div class="gv-modal" role="dialog" aria-modal="true" aria-labelledby="gv-title">
-      <div class="gv-head">
-        <div class="gv-heading">
-          <div class="gv-title" id="gv-title">${esc(info.name)}</div>
-          <div class="gv-sub">${esc(dbLabel || '')} · <span class="gv-template">${esc(template)}</span></div>
+  const tags = [
+    extras?.tag ? `<span class="rep-tag${extras.kind === 'partial' ? ' rep-tag-muted' : ''}">${esc(extras.tag)}</span>` : '',
+    extras?.intrinsicNote ? '<span class="rep-tag rep-tag-muted">intrinsic</span>' : '',
+    ctxBadgeFromSummary(extras?.ctxSummary),
+    hasWarn ? '<span class="rep-tag rep-tag-warn">check alignment</span>' : '',
+  ].filter(Boolean).join('');
+
+  const dbsLine = extras?.mergedDbs?.length ? extras.mergedDbs.join(', ') : (dbLabel || '');
+
+  const cabbageHtml = extras?.cabbageHtml?.length
+    ? `<div class="gv-cabbage">${extras.cabbageHtml.map(p => `<p>${p}</p>`).join('')}</div>`
+    : '';
+
+  const ctxPreviewHtml = context && extras?.ctxSummary
+    ? `<div class="gv-ctx-preview">
+        <div class="gv-ctx-preview-text">
+          <div class="gv-ctx-preview-head">${ctxBadgeFromSummary(extras.ctxSummary)}<span>${esc(extras.ctxSummary.classification?.call || 'Genomic context')}</span></div>
+          <div class="gv-ctx-preview-sub">${esc(extras.ctxSummary.text)}</div>
         </div>
-        <button class="gv-close" type="button" aria-label="Close">×</button>
+        <button type="button" class="btn gv-ctx-jump" data-jump-tab="ctx">Flanking map →</button>
+      </div>`
+    : (context && ctxSummarySpan
+      ? `<div class="gv-ctx-preview">
+          <div class="gv-ctx-preview-text">
+            <div class="gv-ctx-preview-head">Certified flanking sequence (${esc(ctxSummarySpan.tabBadge)})</div>
+            <div class="gv-ctx-preview-sub">Inspect annotated neighboring genes and mobile genetic elements.</div>
+          </div>
+          <button type="button" class="btn gv-ctx-jump" data-jump-tab="ctx">Flanking map →</button>
+        </div>`
+      : '');
+
+  container.innerHTML = `
+    <div class="gv-tabs" role="tablist">
+      <button class="gv-tab active" type="button" role="tab" aria-selected="true" data-tab="overview">Overview</button>
+      ${context ? `<button class="gv-tab" type="button" role="tab" aria-selected="false" data-tab="ctx">Context <span class="gv-count">${esc(ctxSummarySpan?.tabBadge || '0 bp')}</span></button>` : ''}
+      <button class="gv-tab" type="button" role="tab" aria-selected="false" data-tab="cov">Coverage</button>
+      <button class="gv-tab" type="button" role="tab" aria-selected="false" data-tab="var">Variants <span class="gv-count">${variants.length}</span></button>
+      <button class="gv-tab gv-nerd-tab" type="button" role="tab" aria-selected="false" data-tab="seq">Consensus</button>
+      <button class="gv-tab gv-nerd-tab" type="button" role="tab" aria-selected="false" data-tab="aln">Alignment</button>
+    </div>
+    <div class="gv-body">
+      <div class="gv-panel gv-overview" data-panel="overview">
+        <div class="gv-overview-head">
+          <div class="gv-title-row"><h2 class="gv-title">${esc(displayName)}</h2>${tags}</div>
+          <div class="gv-sub">${esc(dbsLine)}<span class="gv-nerd-only"> · <span class="gv-template">${esc(template)}</span></span></div>
+        </div>
+        <div class="gv-stats">${renderStats(row, gene, meanDepth)}</div>
+        ${checkHtml ? `<div class="gv-checks">${checkHtml}</div>` : ''}
+        ${renderAnnotation(info, extras)}
+        ${cabbageHtml}
+        ${ctxPreviewHtml}
       </div>
-      <div class="gv-stats">${renderStats(row, gene, meanDepth)}</div>
-      ${checkLine}
-      ${renderAnnotation(info)}
-      <div class="gv-tabs">
-        <button class="gv-tab active" type="button" data-tab="cov">Coverage</button>
-        <button class="gv-tab" type="button" data-tab="seq">Consensus</button>
-        <button class="gv-tab" type="button" data-tab="aln">Alignment</button>
-        <button class="gv-tab" type="button" data-tab="var">Variants <span class="gv-count">${variants.length}</span></button>
-        ${context ? `<button class="gv-tab" type="button" data-tab="ctx">Context <span class="gv-count">${esc(ctxSummarySpan?.tabBadge || '0 bp')}</span></button>` : ''}
+      ${context ? `<div class="gv-panel" data-panel="ctx" hidden>${renderContextPanel(context, displayName, consensus, meanDepth)}</div>` : ''}
+      <div class="gv-panel" data-panel="cov" hidden>
+        ${depth.length
+          ? `<div class="gv-cov-meta">Length ${depth.length} bp · mean depth ${meanDepth.toFixed(1)}× · max ${maxDepth}×${pooled ? ` · reads of ${gene.members.length} alleles together` : ''}</div>
+             <canvas class="gv-cov"></canvas>
+             <div class="gv-legend"><span class="gv-lg-area"></span> depth <span class="gv-lg-mean"></span> mean <span class="gv-lg-var"></span> variant${missing.length ? ' <span class="gv-lg-miss"></span> missing' : ''}</div>`
+          : '<p class="empty">No depth matrix available.</p>'}
       </div>
-      <div class="gv-body">
-        ${haveAny ? '' : '<p class="empty">No sequence-level data was produced for this hit.</p>'}
-        <div class="gv-panel" data-panel="cov">
-          ${depth.length
-            ? `<div class="gv-cov-meta">Length ${depth.length} bp · mean depth ${meanDepth.toFixed(1)}× · max ${maxDepth}×${pooled ? ` · reads of ${gene.members.length} alleles together` : ''}</div>
-               <canvas class="gv-cov"></canvas>
-               <div class="gv-legend"><span class="gv-lg-area"></span> depth <span class="gv-lg-mean"></span> mean <span class="gv-lg-var"></span> variant${missing.length ? ' <span class="gv-lg-miss"></span> missing' : ''}</div>`
-            : '<p class="empty">No depth matrix available.</p>'}
-        </div>
-        <div class="gv-panel" data-panel="seq" hidden>
-          ${consensus
-            ? `<div class="gv-seqtools"><span class="gv-hint">${pooled ? 'Consensus of the reads of all the alleles they were divided between. ' : ''}<span class="gv-lc">lowercase</span> = low-confidence base</span><button class="btn gv-copy" type="button">Copy FASTA</button></div>
-               <div class="gv-seq">${renderConsensus(consensus)}</div>`
-            : '<p class="empty">No consensus sequence available.</p>'}
-        </div>
-        <div class="gv-panel" data-panel="aln" hidden>
-          ${alnBlock ? `<pre class="gv-aln">${esc(alnBlock)}</pre>` : '<p class="empty">No alignment available.</p>'}
-        </div>
-        <div class="gv-panel" data-panel="var" hidden>
-          ${renderVariants(variants)}
-        </div>
-        ${context ? `<div class="gv-panel" data-panel="ctx" hidden>${renderContextPanel(context, info.name, consensus, meanDepth)}</div>` : ''}
+      <div class="gv-panel" data-panel="var" hidden>
+        ${renderVariants(variants)}
+      </div>
+      <div class="gv-panel" data-panel="seq" hidden>
+        ${consensus
+          ? `<div class="gv-seqtools"><span class="gv-hint">${pooled ? 'Consensus of the reads of all the alleles they were divided between. ' : ''}<span class="gv-lc">lowercase</span> = low-confidence base</span><button class="btn gv-copy" type="button">Copy FASTA</button></div>
+             <div class="gv-seq">${renderConsensus(consensus)}</div>`
+          : '<p class="empty">No consensus sequence available.</p>'}
+      </div>
+      <div class="gv-panel" data-panel="aln" hidden>
+        ${alnBlock ? `<pre class="gv-aln">${esc(alnBlock)}</pre>` : '<p class="empty">No alignment available.</p>'}
       </div>
     </div>`;
 
-  document.body.appendChild(overlay);
-  activeOverlay = overlay;
-  lastFocus = document.activeElement;
-  overlay.querySelector('.gv-close').focus();
+  const bodyEl = container.querySelector('.gv-body');
+  let activeTab = 'overview';
+  let covDrawn = false;
+  let resizeObs = null;
 
-  // Interactions
-  overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) closeViewer(); });
-  overlay.querySelector('.gv-close').addEventListener('click', closeViewer);
-  document.addEventListener('keydown', onKey);
+  const drawCovIfReady = () => {
+    if (!depth.length) return;
+    const canvas = container.querySelector('.gv-cov');
+    if (!canvas || canvas.clientWidth === 0) return;
+    if (!covDrawn) {
+      drawCoverage(container, depth, variants, meanDepth, missing);
+      covDrawn = true;
+    } else if (canvas._draw) {
+      canvas._draw();
+    }
+  };
 
-  overlay.querySelectorAll('.gv-tab').forEach(tab => {
-    tab.addEventListener('click', () => activateTab(overlay, tab.dataset.tab));
+  if (depth.length && typeof ResizeObserver !== 'undefined') {
+    const canvas = container.querySelector('.gv-cov');
+    if (canvas) {
+      resizeObs = new ResizeObserver(() => {
+        if (activeTab === 'cov') drawCovIfReady();
+      });
+      resizeObs.observe(canvas);
+    }
+  }
+
+  function activateTab(name) {
+    const tabBtn = container.querySelector(`.gv-tab[data-tab="${name}"]`);
+    if (!tabBtn) return;
+    activeTab = name;
+    container.querySelectorAll('.gv-tab').forEach(t => {
+      const on = t.dataset.tab === name;
+      t.classList.toggle('active', on);
+      t.setAttribute('aria-selected', String(on));
+    });
+    container.querySelectorAll('.gv-panel').forEach(p => {
+      p.hidden = (p.dataset.panel !== name);
+    });
+    if (bodyEl) bodyEl.scrollTop = 0;
+    if (name === 'cov') requestAnimationFrame(drawCovIfReady);
+  }
+
+  container.querySelectorAll('.gv-tab').forEach(tab => {
+    tab.addEventListener('click', () => activateTab(tab.dataset.tab));
   });
 
-  const copyBtn = overlay.querySelector('.gv-copy');
+  container.querySelectorAll('[data-jump-tab]').forEach(btn => {
+    btn.addEventListener('click', () => activateTab(btn.dataset.jumpTab));
+  });
+
+  container.querySelectorAll('[data-open-aln]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (onRequestNerdTab) onRequestNerdTab('aln');
+      else activateTab('aln');
+    });
+  });
+
+  const copyBtn = container.querySelector('.gv-copy');
   if (copyBtn) copyBtn.addEventListener('click', () => {
     const fasta = `>${template}\n${consensus.replace(/(.{60})/g, '$1\n')}\n`;
     navigator.clipboard?.writeText(fasta).then(() => {
@@ -236,10 +318,21 @@ function buildModal({ template, row, gene, point, context, info, dbLabel, consen
     });
   });
 
-  if (context) bindContextPanelActions(overlay, context, info.name, consensus);
+  if (context) bindContextPanelActions(container, context, displayName, consensus);
 
-  // Coverage canvas is the default tab — draw once it has layout width.
-  if (depth.length) requestAnimationFrame(() => drawCoverage(overlay, depth, variants, meanDepth, missing));
+  return {
+    setNerdMode(on) {
+      if (!on && (activeTab === 'seq' || activeTab === 'aln')) activateTab('overview');
+    },
+    getActiveTab() {
+      return activeTab;
+    },
+    activateTab,
+    destroy() {
+      resizeObs?.disconnect();
+      resizeObs = null;
+    },
+  };
 }
 
 // Identity over the aligned part (Query_Identity, what the sliders use) and
@@ -253,26 +346,33 @@ function renderStats(row, gene, meanDepth) {
   const qid = n ? n.identity : parseFloat(row.Query_Identity);
   const tid = parseFloat(row.Template_Identity);
   const cov = n ? n.coverage : parseFloat(row.Template_Coverage);
-  if (qid != null && !isNaN(qid)) items.push(['Identity (aligned part)', qid.toFixed(1) + '%']);
-  if (cov != null && !isNaN(cov)) items.push(['Coverage', cov.toFixed(1) + '%']);
-  if (!isNaN(tid) && !gene?.pooled) items.push(['Template identity', tid.toFixed(1) + '%']);
-  if (row.Template_length) items.push(['Length', row.Template_length.trim() + ' bp']);
+  if (qid != null && !isNaN(qid)) items.push(['Identity', qid.toFixed(1) + '%', false]);
+  if (cov != null && !isNaN(cov)) items.push(['Coverage', cov.toFixed(1) + '%', false]);
   const d = n?.depth ?? (row.Depth ? parseFloat(row.Depth) : meanDepth);
-  if (d != null && !isNaN(d) && d) items.push(['Depth', d.toFixed(1) + '×']);
+  if (d != null && !isNaN(d) && d) items.push(['Depth', d.toFixed(1) + '×', false]);
+  if (row.Template_length) items.push(['Length', row.Template_length.trim() + ' bp', false]);
+  if (!isNaN(tid) && !gene?.pooled) items.push(['Template identity', tid.toFixed(1) + '%', true]);
   const ev = gene?.evidence;
-  if (ev) items.push(['Reads reach', `${ev.covered.toLocaleString('en-US')} of ${ev.n.toLocaleString('en-US')} bases`]);
-  return items.map(([k, v]) => `<span class="gv-stat"><span class="gv-k">${esc(k)}</span><span class="gv-v">${esc(v)}</span></span>`).join('');
+  if (ev) items.push(['Reads reach', `${ev.covered.toLocaleString('en-US')} / ${ev.n.toLocaleString('en-US')} bp`, true]);
+  return items.map(([k, v, nerd]) => `<span class="gv-stat${nerd ? ' gv-nerd-only' : ''}"><span class="gv-k">${esc(k)}</span><span class="gv-v">${esc(v)}</span></span>`).join('');
 }
 
 // What the gene is: ResFinder's phenotype entry (for CARD, via the ResFinder
 // gene it matches), or VFDB's product, factor and category.
-function renderAnnotation(info) {
+function renderAnnotation(info, extras = null) {
   const items = [];
   if (info.vf) {
     items.push(['Product', esc(info.vf.product)]);
     items.push(['Virulence factor', esc(info.vf.factor)]);
     items.push(['Category', esc(info.vf.category)]);
     items.push(['Reference strain', `<i>${esc(info.vf.organism)}</i>`]);
+  }
+  if (extras?.drugGroups?.length) {
+    items.push(['Drug class', esc(extras.drugGroups.map(g => g.label).join(', '))]);
+    const drugsLine = extras.drugGroups.length === 1
+      ? extras.drugGroups[0].drugs
+      : extras.drugGroups.map(g => `${g.label}: ${g.drugs}`).join('; ');
+    items.push(['Antibiotics', esc(drugsLine)]);
   }
   if (info.db === 'card_homolog') {
     const url = cardAroUrl(info.aro);
@@ -283,8 +383,8 @@ function renderAnnotation(info) {
   }
   const p = info.entry;
   if (p) {
-    if (p.class) items.push(['Drug class', esc(p.class)]);
-    if (p.phenotype) items.push(['Resistance phenotype', esc(p.phenotype)]);
+    if (!extras?.drugGroups?.length && p.class) items.push(['Drug class', esc(p.class)]);
+    if (!extras?.drugGroups?.length && p.phenotype) items.push(['Resistance phenotype', esc(p.phenotype)]);
     if (p.mechanism) items.push(['Mechanism', esc(p.mechanism)]);
     const notes = (p.notes || '').split(';').map(s => s.trim()).filter(Boolean).join('; ');
     if (notes) items.push(['Notes', esc(notes)]);
@@ -330,46 +430,14 @@ function renderVariants(variants) {
   return html + '</tbody></table></div>';
 }
 
-function activateTab(overlay, name) {
-  overlay.querySelectorAll('.gv-tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
-  overlay.querySelectorAll('.gv-panel').forEach(p => { p.hidden = (p.dataset.panel !== name); });
-  // Canvas needs a (re)draw when it first becomes visible with real width.
-  if (name === 'cov') {
-    const canvas = overlay.querySelector('.gv-cov');
-    if (canvas && canvas._draw) requestAnimationFrame(canvas._draw);
-  }
-}
-
-// Escape closes; Tab cycles inside the dialog so keyboard focus cannot wander
-// into the page behind the overlay.
-function onKey(e) {
-  if (e.key === 'Escape') { closeViewer(); return; }
-  if (e.key !== 'Tab' || !activeOverlay) return;
-  const focusable = [...activeOverlay.querySelectorAll('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])')]
-    .filter(el => !el.disabled && el.offsetParent !== null);
-  if (!focusable.length) return;
-  const first = focusable[0], last = focusable[focusable.length - 1];
-  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-}
-
-function closeViewer() {
-  if (!activeOverlay) return;
-  document.removeEventListener('keydown', onKey);
-  activeOverlay.remove();
-  activeOverlay = null;
-  if (lastFocus && typeof lastFocus.focus === 'function') lastFocus.focus();
-  lastFocus = null;
-}
-
 // ── Coverage plot ──
 
-function drawCoverage(overlay, depth, variants, mean, missing = []) {
-  const canvas = overlay.querySelector('.gv-cov');
+function drawCoverage(container, depth, variants, mean, missing = []) {
+  const canvas = container.querySelector('.gv-cov');
   if (!canvas) return;
   const draw = () => {
     const cssW = canvas.clientWidth || 600;
-    const cssH = 160;
+    const cssH = canvas.clientHeight || 180;
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(cssW * dpr);
     canvas.height = Math.round(cssH * dpr);
