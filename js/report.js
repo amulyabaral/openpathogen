@@ -373,7 +373,7 @@ export function mountReport(el, ctx) {
   const analyzedWhen = new Date().toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
   const st = {
     species: ctx.species || '',
-    standard: DEFAULT_STANDARD,
+    standard: ctx.standard && STANDARDS[ctx.standard] ? ctx.standard : DEFAULT_STANDARD,
     assoc: null,
     assocErr: null,
     release: null,
@@ -480,6 +480,7 @@ export function mountReport(el, ctx) {
     if (std) {
       std.addEventListener('change', (e) => {
         st.standard = e.target.value;
+        ctx.onStandardChange?.(st.standard);
         render();
       });
     }
@@ -985,6 +986,7 @@ export function mountReport(el, ctx) {
       context: st.context,
       pointRun: ctx.pointRun || null,
       version: ctx.version || 'dev',
+      reproducibleUrl: typeof ctx.getReproducibleUrl === 'function' ? ctx.getReproducibleUrl() : (ctx.reproducibleUrl || null),
     });
   }
 

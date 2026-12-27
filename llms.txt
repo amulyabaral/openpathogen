@@ -3,6 +3,7 @@
 > Privacy-preserving, deterministic antimicrobial resistance (AMR), chromosomal point-mutation, virulence factor, and flanking genomic-context profiling from sequencing reads—running 100% locally via WebAssembly in the browser, Node.js CLI, or local MCP server. Zero raw reads are ever uploaded.
 
 - Web app: https://openpathogen.org/
+- AI & Agents guide (MCP, CLI, Copy for AI): https://openpathogen.org/agents.html
 - About & methods: https://openpathogen.org/about.html
 - Source code (MIT): https://github.com/amulyabaral/openpathogen
 - Database CDN (SHA-256 pinned, Cloudflare R2): https://data.openpathogen.org/

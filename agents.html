@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en" class="doc-body">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI &amp; Agents — openpathogen</title>
+  <meta name="description" content="Use openpathogen with ChatGPT, Claude, Gemini, Claude Desktop, Cursor, and AI coding agents via Copy for AI dossiers, the zero-install Node.js CLI, a local stdio MCP server, SKILL.md, and llms.txt — with zero raw sequencing reads uploaded.">
+  <meta name="robots" content="index, follow, max-image-preview:large">
+  <link rel="canonical" href="https://openpathogen.org/agents.html">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="icon" type="image/png" sizes="512x512" href="favicon.png">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="apple-touch-icon" href="favicon.png">
+  <link rel="stylesheet" href="css/style.css?v=92">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="openpathogen">
+  <meta property="og:title" content="Use openpathogen with AI &amp; Agents">
+  <meta property="og:description" content="Pair local, privacy-preserving WebAssembly pathogen profiling with ChatGPT, Claude, Gemini, and AI agents via Copy for AI, CLI, MCP, SKILL.md, and llms.txt.">
+  <meta property="og:url" content="https://openpathogen.org/agents.html">
+  <meta property="og:image" content="https://openpathogen.org/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="en_US">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Use openpathogen with AI &amp; Agents">
+  <meta name="twitter:description" content="Pair local, privacy-preserving WebAssembly pathogen profiling with ChatGPT, Claude, Gemini, and AI agents via Copy for AI, CLI, MCP, SKILL.md, and llms.txt.">
+  <meta name="twitter:image" content="https://openpathogen.org/og.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "@id": "https://openpathogen.org/agents.html",
+    "name": "Use openpathogen with AI & Agents",
+    "url": "https://openpathogen.org/agents.html",
+    "description": "How to connect openpathogen to ChatGPT, Claude, Gemini, MCP clients, and AI coding agents while keeping raw FASTQ reads 100% local.",
+    "inLanguage": "en",
+    "datePublished": "2026-12-27",
+    "dateModified": "2026-12-27",
+    "isPartOf": { "@type": "WebSite", "name": "openpathogen", "url": "https://openpathogen.org/" },
+    "about": { "@id": "https://openpathogen.org/#app" }
+  }
+  </script>
+</head>
+<body class="doc-body">
+
+<header class="topbar">
+  <a class="brand" href=".">
+    <span class="brand-mark">
+      <svg class="brand-logo" viewBox="-64 -80 1024 400" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M0,120A120,120 0 1,0 240,120A120,120 0 1,0 0,120ZM360,0H536A120,120 0 0,1 536,240H360A120,120 0 0,1 360,0ZM360,56H536A64,64 0 0,1 536,184H360A64,64 0 0,1 360,56Z"/></svg>
+    </span>
+    <span class="brand-name">openpathogen</span>
+  </a>
+  <span class="brand-sub">AI &amp; Agents</span>
+  <nav class="topbar-nav" aria-label="Site">
+    <a class="topbar-link no-arrow" href="about.html">About</a>
+    <a class="topbar-link no-arrow" href="https://github.com/amulyabaral/openpathogen" target="_blank" rel="noopener" aria-label="GitHub repository"><svg class="gh-icon" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
+    <a class="topbar-link no-arrow" href=".">← Back to app</a>
+  </nav>
+</header>
+
+<main class="doc">
+  <article class="doc-content">
+
+    <section id="overview">
+      <h1>Use openpathogen with AI &amp; Agents</h1>
+      <p class="doc-byline">
+        <a class="no-arrow" href="llms.txt">llms.txt</a> ·
+        <a href="https://github.com/amulyabaral/openpathogen/blob/main/SKILL.md" target="_blank" rel="noopener">SKILL.md</a> ·
+        <a href="https://www.npmjs.com/package/openpathogen" target="_blank" rel="noopener">npm: openpathogen</a>
+      </p>
+      <p class="doc-lede"><strong>LLMs reason; openpathogen measures.</strong> Run deterministic, byte-verified pathogen profiling locally via WebAssembly, then hand any AI assistant or agent a compact, de-identified dossier—with zero raw sequencing reads or human DNA ever leaving your machine.</p>
+
+      <nav class="doc-nav" aria-label="On this page">
+        <a class="no-arrow" href="#browser-ai">ChatGPT / Claude / Gemini</a>
+        <a class="no-arrow" href="#mcp">MCP Server</a>
+        <a class="no-arrow" href="#cli">CLI &amp; Coding Agents</a>
+        <a class="no-arrow" href="#llms">For LLMs &amp; Deep Links</a>
+        <a class="no-arrow" href="#guardrails">Guardrails</a>
+      </nav>
+
+      <ul class="tips">
+        <li><strong>Privacy airlock:</strong> Clinical and veterinary FASTQ files are often gigabytes and contain host DNA. openpathogen processes reads locally (optionally removing human reads on-device with Deacon) and emits a ~5–25 KB structured summary containing zero raw reads and zero local directory paths.</li>
+        <li><strong>Read-level truth instead of ad-hoc scripts:</strong> Instead of asking an AI agent to install Conda/Docker and write brittle KMA parsers, every run includes Lander–Waterman coverage gap tests, frameshift/premature-stop checks, split sister-allele pooling, explicit PointFinder uncovered loci, CABBAGE empirical AST rates (170,750 isolates / 1.7M lab tests), and ARGjacent &plusmn;10 kb MGE/plasmid context.</li>
+        <li><strong>Cross-platform &amp; zero setup:</strong> Works identically on macOS, Linux, and Windows via WebAssembly in the browser or Node.js &ge; 20 with zero external npm dependencies. Databases download on demand from <code>data.openpathogen.org</code> and are verified against pinned SHA-256 hashes before use.</li>
+      </ul>
+    </section>
+
+    <section id="browser-ai">
+      <h2>1. Browser workflow: ChatGPT, Claude &amp; Gemini (no install)</h2>
+      <p>For clinicians, veterinarians, students, and labs using AI chat in a browser—no terminal or installation needed.</p>
+      <ol class="steps">
+        <li>Run your FASTQ files (or a public SRA/ENA accession) on <a class="no-arrow" href=".">openpathogen.org</a>. For clinical swabs or tissue, choose <strong>Yes</strong> at the human reads step to strip human DNA locally with Deacon.</li>
+        <li>On the results page, click <strong>Copy for AI</strong> (in the bottom bar) to copy the de-identified Markdown dossier to your clipboard. Turn on <strong>Nerd mode</strong> to also download the structured <code>ai_dossier.json</code> (both <code>ai_dossier.md</code> and <code>ai_dossier.json</code> are included in the Raw output ZIP).</li>
+        <li>Paste the dossier into ChatGPT, Claude, Gemini, or a local model (Ollama/LM Studio) along with your question.</li>
+      </ol>
+      <div class="doc-callout">
+        <p><strong>Example prompts to paste with your dossier:</strong></p>
+        <ul class="tips">
+          <li>&ldquo;Summarize the clinically relevant acquired resistance determinants and chromosomal mutations, noting which PointFinder loci were uncovered and which CABBAGE resistance rates stand out above the species baseline.&rdquo;</li>
+          <li>&ldquo;Inspect the ARGjacent flanking context and tell me which resistance genes look plasmid- or transposon-associated versus chromosomal.&rdquo;</li>
+          <li>&ldquo;Here are dossiers from 6 ward isolates. Compare resistance genes, read-level contamination warnings, and flanking MGE signatures to flag possible transmission.&rdquo;</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="mcp">
+      <h2>2. Local MCP Server (Claude Desktop, Cursor, Windsurf, Antigravity)</h2>
+      <p>Connect openpathogen directly to any <a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">Model Context Protocol (MCP)</a> host over local <code>stdio</code>. Everything executes locally on your hardware—FASTQ files are read directly from disk and never uploaded to any server or LLM.</p>
+      <div class="doc-pre">
+        <div class="doc-pre-head">
+          <span>MCP client configuration (Claude Desktop / Cursor / MCP JSON)</span>
+          <button class="doc-copy" type="button" data-copy>Copy</button>
+        </div>
+        <pre><code>{
+  "mcpServers": {
+    "openpathogen": {
+      "command": "npx",
+      "args": ["-y", "openpathogen", "mcp"]
+    }
+  }
+}</code></pre>
+      </div>
+      <p>Requires Node.js &ge; 20. The server exposes 6 semantic tools and 2 resources:</p>
+      <div class="doc-table-wrap">
+        <table class="doc-table">
+          <thead>
+            <tr><th>Tool / Resource</th><th>What it does</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>profile_reads</code></td><td>Runs the full local pipeline (optional fastp, Deacon, KMA on ResFinder/CARD/VFDB/PointFinder, ARGjacent &plusmn;10 kb + 3-layer MGE/ORF annotation, CABBAGE) on local FASTQ paths or a public SRA/ENA accession. Returns a de-identified AI Dossier JSON and a session <code>run_id</code>.</td></tr>
+            <tr><td><code>inspect_gene_evidence</code></td><td>Deep read-level audit for any gene or mutation in a cached <code>run_id</code>: coverage gaps, frameshift/stop translation status, sister-allele pooling, mixed-base/heteroresistance sites, full CABBAGE rows, and ARGjacent flanking features.</td></tr>
+            <tr><td><code>deplete_host_reads</code></td><td>Locally removes human DNA from clinical FASTQ files using Deacon 0.18.0 (<code>panhuman-1</code>) and writes clean FASTQs to disk.</td></tr>
+            <tr><td><code>lookup_cabbage_phenotype</code></td><td>Instant empirical resistance-rate lookup across CABBAGE (170,750 isolates / 1.7M ASTs, CLSI 2025 &amp; EUCAST 2025) by species + gene or point mutation—no FASTQ needed.</td></tr>
+            <tr><td><code>list_databases</code></td><td>Lists database versions, local cache status (<code>~/.cache/openpathogen/</code>), supported PointFinder species, and WebAssembly Memory64 status.</td></tr>
+            <tr><td><code>generate_web_link</code></td><td>Constructs a one-click <code>openpathogen.org/?run=…</code> link for interactive browser visualization (gene coverage plots, alignments, ARGjacent neighborhood graphs, PDF export).</td></tr>
+            <tr><td><code>openpathogen://skill</code><br><code>openpathogen://databases</code></td><td>MCP resources exposing domain instructions, interpretation guardrails (<code>SKILL.md</code>), and live database metadata.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="cli">
+      <h2>3. CLI &amp; Coding Agents (Claude Code, Codex, Antigravity, Gemini CLI)</h2>
+      <p>Coding agents can pull and invoke openpathogen directly via <code>npx</code> with zero Conda, Docker, or compiler setup. Progress logs go strictly to <code>stderr</code>; <code>stdout</code> emits clean JSON, Markdown, or PHA4GE hAMRonization TSV.</p>
+      <div class="doc-pre">
+        <div class="doc-pre-head">
+          <span>Single isolate, clinical swab, public accession, or instant CABBAGE lookup</span>
+          <button class="doc-copy" type="button" data-copy>Copy</button>
+        </div>
+        <pre><code># Profile local paired-end reads → structured AI Dossier JSON
+npx -y openpathogen run sample_1.fastq.gz sample_2.fastq.gz \
+  --species "Klebsiella pneumoniae" \
+  --dbs resfinder,card,pointfinder \
+  --context --out-dir ./results/sample --format dossier-json
+
+# Clinical swab (strip human DNA locally with Deacon + fastp QC)
+npx -y openpathogen run swab_1.fastq.gz swab_2.fastq.gz \
+  --qc --deplete-host --species "Staphylococcus aureus" \
+  --dbs resfinder,vfdb,pointfinder --format dossier-md
+
+# Profile any public ENA/SRA accession directly
+npx -y openpathogen run --accession SRR10341524 --format dossier-json
+
+# Instant CABBAGE empirical resistance-rate lookup (no FASTQ needed)
+npx -y openpathogen cabbage --species "Staphylococcus aureus" --gene mecA
+npx -y openpathogen cabbage --species "Escherichia coli" --mutation gyrA_S83L --standard eucast
+
+# Standalone local human read removal
+npx -y openpathogen deplete swab_1.fastq.gz swab_2.fastq.gz --out-dir ./clean_reads</code></pre>
+      </div>
+      <div class="doc-pre">
+        <div class="doc-pre-head">
+          <span>Batch outbreak / surveillance cohort (shell loop)</span>
+          <button class="doc-copy" type="button" data-copy>Copy</button>
+        </div>
+        <pre><code>for r1 in reads/*_1.fastq.gz; do
+  base=$(basename "$r1" _1.fastq.gz)
+  npx -y openpathogen run "$r1" "reads/${base}_2.fastq.gz" \
+    --species "Klebsiella pneumoniae" --dbs resfinder,pointfinder --context \
+    --out-dir "out/$base" --quiet &gt; "out/${base}.dossier.json"
+done</code></pre>
+      </div>
+      <p><strong>Agent skill file:</strong> Point your agent to <a href="https://github.com/amulyabaral/openpathogen/blob/main/SKILL.md" target="_blank" rel="noopener"><code>SKILL.md</code></a> (also bundled in the npm package) so it automatically knows when to enable Deacon, how to structure cohort loops, and which scientific guardrails to follow.</p>
+    </section>
+
+    <section id="llms">
+      <h2>4. For LLMs, Crawlers &amp; Browser Agents</h2>
+      <dl class="defs">
+        <dt>Machine-readable index (<code>llms.txt</code>)</dt>
+        <dd>Fetch <a class="no-arrow" href="llms.txt"><code>https://openpathogen.org/llms.txt</code></a> for a concise summary of capabilities, pinned database versions, URL deep-link parameters, CLI commands, and MCP tools.</dd>
+        <dt>One-click URL deep links for public ENA/SRA runs</dt>
+        <dd>Any LLM or agent recommending verification of a public isolate can generate a preconfigured browser link:</dd>
+      </dl>
+      <div class="doc-pre">
+        <div class="doc-pre-head">
+          <span>Deep-link URL format</span>
+          <button class="doc-copy" type="button" data-copy>Copy</button>
+        </div>
+        <pre><code>https://openpathogen.org/?run=SRR10341524&amp;species=Staphylococcus+aureus&amp;dbs=resfinder,pointfinder&amp;context=1&amp;autorun=1</code></pre>
+      </div>
+      <p>Supported parameters: <code>run</code> (or <code>accession</code>: <code>SRR…</code>/<code>ERR…</code>/<code>DRR…</code>), <code>species</code>, <code>dbs</code> (<code>resfinder</code>, <code>card</code>, <code>vfdb</code>, <code>pointfinder</code>, or <code>all</code>), <code>qc=1|0</code>, <code>host=1|0</code>, <code>context=1|0</code>, <code>id=0–100</code>, <code>cov=0–100</code>, <code>std=clsi|eucast</code>, and <code>autorun=1</code>. The browser address bar updates live as you configure a run—copy and paste the URL straight from any results page to repeat the exact analysis. <a class="no-arrow" href="./?run=SRR10341524&amp;species=Staphylococcus+aureus&amp;dbs=resfinder,pointfinder&amp;context=1">Try this example link →</a></p>
+      <dl class="defs">
+        <dt>Browser automation &amp; WebMCP</dt>
+        <dd>On <code>openpathogen.org</code>, browser agents can read structured state via <code>window.openpathogen.getStatus()</code>, <code>getDossier()</code>, <code>getDossierMarkdown()</code>, and <code>loadAndRunAccession(acc, opts)</code>, or call registered tools when the browser exposes <code>navigator.modelContext</code> (WebMCP).</dd>
+      </dl>
+    </section>
+
+    <section id="guardrails">
+      <h2>5. Built-in Interpretation Guardrails</h2>
+      <p>Every AI Dossier embeds deterministic rules so downstream LLMs avoid common AMR interpretation pitfalls:</p>
+      <ul class="tips">
+        <li><strong>Genotype &ne; AST:</strong> Predicted resistance determinants are not phenotypic antimicrobial susceptibility tests; clinical treatment decisions require laboratory confirmation.</li>
+        <li><strong>Partial or disrupted genes are separated:</strong> Hits with premature stop codons, frameshifts, missing regions, or low coverage appear under <code>partial_or_disrupted_genes</code> and must not be called functional resistance.</li>
+        <li><strong>Uncovered PointFinder loci stay explicit:</strong> Positions with insufficient depth, mixed bases, or an absent reference gene are listed in <code>point_mutations.undetermined_loci</code> so an AI never confuses missing coverage with susceptibility.</li>
+        <li><strong>CABBAGE rates include sample size and baseline:</strong> Empirical rates come from previously sequenced isolates carrying the determinant, paired with <code>n_tested</code> and the species background rate.</li>
+        <li><strong>Read-level warnings propagate:</strong> Low-depth potential contamination flags, sister-allele pooling notes, mixed-base/heteroresistance counts, and ARGjacent mobile-element classifications travel intact into every JSON and Markdown dossier.</li>
+      </ul>
+    </section>
+
+  </article>
+</main>
+
+<script src="js/copy-code.js"></script>
+</body>
+</html>

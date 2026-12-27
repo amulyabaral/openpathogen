@@ -397,6 +397,24 @@ html.doc-body,body.doc-body{height:auto;overflow:auto}
 .doc-content .defs dt:first-child{margin-top:0}
 .doc-content .defs dd{color:var(--muted);margin:2px 0 0}
 .doc-content .defs + p{margin-top:14px}
+.doc-nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 18px}
+.doc-nav a{font-size:var(--fs-sm);color:var(--muted);text-decoration:none;border:1px solid var(--border);border-radius:var(--r);padding:4px 10px}
+.doc-nav a:hover{color:var(--ink);border-color:var(--ink);opacity:1}
+.doc-pre{margin:14px 0;border:1px solid var(--border);border-radius:var(--r);overflow:hidden;background:var(--bg)}
+.doc-pre-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 12px;border-bottom:1px solid var(--rule);font-size:var(--fs-xs);font-weight:500;color:var(--muted)}
+.doc-copy{font-size:var(--fs-xs);font-weight:500;color:var(--muted);background:var(--bg);border:1px solid var(--border);border-radius:var(--r);padding:2px 8px;cursor:pointer}
+.doc-copy:hover{color:var(--ink);border-color:var(--ink)}
+.doc-pre pre{margin:0;padding:12px 14px;overflow-x:auto;font-family:var(--mono);font-size:12.5px;line-height:1.55;color:var(--ink)}
+.doc-pre pre code{border:none;padding:0;font-size:inherit;background:none}
+.doc-callout{margin:14px 0;padding:14px 16px;border:1px solid var(--border);border-radius:var(--r)}
+.doc-callout p{margin-bottom:6px}
+.doc-table-wrap{margin:14px 0;overflow-x:auto;border:1px solid var(--border);border-radius:var(--r)}
+.doc-table{width:100%;border-collapse:collapse;font-size:var(--fs-sm)}
+.doc-table th,.doc-table td{text-align:left;vertical-align:top;padding:9px 12px;border-bottom:1px solid var(--rule)}
+.doc-table tr:last-child td{border-bottom:none}
+.doc-table th{font-size:var(--fs-xs);font-weight:500;text-transform:uppercase;letter-spacing:var(--track-caps);color:var(--muted)}
+.doc-table td:first-child{white-space:nowrap}
+.doc-table td:last-child{color:var(--muted)}
 
 /* ── Home page: explanatory content below the tool ── */
 .home-info{margin-top:40px;padding:28px 0 32px;border-top:1px solid var(--rule)}

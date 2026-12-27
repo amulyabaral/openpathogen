@@ -20,7 +20,7 @@
  * Content-Security-Policy.
  */
 
-const VERSION = '2026-12-27o';
+const VERSION = '2026-12-27q';
 const CACHE = 'openpathogen-' + VERSION;
 const REPORTS = 'openpathogen-reports';
 
@@ -41,11 +41,11 @@ function hasMemory64() {
 // competing with the ResFinder index on first visit.
 const MEM64 = hasMemory64();
 const PRECACHE = [
-  './', 'index.html', 'about.html', 'css/style.css', 'favicon.svg', 'favicon.png', 'openpathogen_logo.png',
+  './', 'index.html', 'about.html', 'agents.html', 'css/style.css', 'favicon.svg', 'favicon.png', 'openpathogen_logo.png',
   'resfinder_db/phenotypes.txt', 'databases/cabbage/manifest.json', 'databases/flank_annot/manifest.json',
   'js/aln-check.js', 'js/antibiotic-classes.js', 'js/app.js', 'js/argjacent-runner.worker.js',
   'js/argjacent-verify.js', 'js/argjacent.js', 'js/assets.js', 'js/cabbage.js',
-  'js/comprehensive.js', 'js/db.js', 'js/deacon-runner.worker.js', 'js/dossier.js', 'js/engine.js', 'js/evidence.js',
+  'js/comprehensive.js', 'js/copy-code.js', 'js/db.js', 'js/deacon-runner.worker.js', 'js/dossier.js', 'js/engine.js', 'js/evidence.js',
   'js/fastp-runner.worker.js', 'js/fetch-run.js', 'js/flank-annotator.js', 'js/flank-annotator.worker.js',
   'js/flank-motifs.js', 'js/gene-view.js', 'js/genes.js', 'js/hamronize.js',
   'js/hits.js', 'js/host.js', 'js/integrity.js', 'js/kma-runner.worker.js', 'js/logo-anim.js', 'js/opfs-tmp.js',
@@ -62,7 +62,7 @@ const PRECACHE = [
 
 // Same-origin paths kept for offline use (everything else same-origin is
 // passed through untouched).
-const CACHED = ['index.html', 'about.html', 'llms.txt', 'css/', 'js/', 'kma/', 'fastp/', 'deacon/', 'argjacent/',
+const CACHED = ['index.html', 'about.html', 'agents.html', 'llms.txt', 'css/', 'js/', 'kma/', 'fastp/', 'deacon/', 'argjacent/',
   'prodigal/', 'annotator/', 'resfinder_db/', 'databases/cabbage/manifest.json',
   'databases/flank_annot/manifest.json', 'favicon.svg', 'favicon.png', 'openpathogen_logo.png', 'og.png'];
 

@@ -39,6 +39,8 @@ const APP_VERSION = (() => {
 const state = {
   readType: 'paired',
   files: { r1: null, r2: null },
+  accession: null,    // active public ENA/SRA accession when loaded via fetch or example
+  standard: 'clsi',   // CABBAGE breakpoint standard ('clsi' | 'eucast')
   wasmReady: false,
   running: false,
   loadingReads: false, // a public run or the example is downloading
@@ -156,8 +158,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Deep link parameters: ?run=<accession> (or ?accession=...) plus optional
   // ?species=, ?dbs=resfinder,card,vfdb,pointfinder|all, ?qc=1|0, ?host=1|0,
-  // ?context=1|0, ?id=90, ?cov=90, ?autorun=1.
+  // ?context=1|0, ?id=90, ?cov=90, ?std=clsi|eucast, ?autorun=1.
   const deepLink = applyUrlParams();
+  urlSyncReady = true;
+  syncUrl();
   registerAgentHooks();
 
   try {
@@ -174,9 +178,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (input) {
       input.value = deepLink.runAccession;
       await doFetchRun({ speciesOverride: deepLink.speciesOverride });
+      pendingAutorun = false;
       if (deepLink.autorun && readsReady() && state.wasmReady && !state.running) {
         pushNav('wizard', 'review', 'fwd');
         doRun();
+      } else {
+        syncUrl();
       }
     }
   }
@@ -371,7 +378,7 @@ function pushNav(view, step, dir = 'fwd', gene = null) {
   navStack.push({ seq, view, step, runId, gene });
   navCursor = navStack.length - 1;
   try {
-    history.pushState({ op: true, seq, view, step, runId, gene }, '');
+    history.pushState({ op: true, seq, view, step, runId, gene }, '', buildSharePath({ view }));
   } catch (_) {}
   applyViewState(view, step, dir, gene);
 }
@@ -485,6 +492,7 @@ function applyViewState(view, step, dir = 'none', gene = null) {
     }
     animateResultsView(detailEl, dir);
     window.scrollTo(0, 0);
+    syncUrl();
     return;
   }
 
@@ -505,6 +513,7 @@ function applyViewState(view, step, dir = 'none', gene = null) {
     if (prevView === 'gene') animateResultsView(overviewEl, dir);
     if (overviewEl) overviewEl.scrollTop = prevView === 'gene' ? resultsScrollTop : 0;
     window.scrollTo(0, 0);
+    syncUrl();
     return;
   }
 
@@ -533,6 +542,7 @@ function applyViewState(view, step, dir = 'none', gene = null) {
   }
   renderChoiceSteps();
   renderWizardBar();
+  syncUrl();
 }
 
 function renderWizardBar() {
@@ -567,16 +577,19 @@ function setupWizard() {
     if (id) { id.value = '90'; document.getElementById('slider-id-val').textContent = '90'; }
     if (cov) { cov.value = '90'; document.getElementById('slider-cov-val').textContent = '90'; }
     updateThreshResetBtn();
+    syncUrl();
   });
   document.getElementById('btn-fastp-custom')?.addEventListener('click', () => {
     if (state.running || state.readType === 'nanopore') return;
     state.runFastp = true;
     renderChoiceSteps();
+    syncUrl();
     pushNav('wizard', 'fastp-settings', 'fwd');
   });
   document.getElementById('btn-fastp-done')?.addEventListener('click', () => {
     state.runFastp = true;
     renderChoiceSteps();
+    syncUrl();
     goForward();
   });
   document.getElementById('btn-fastp-reset')?.addEventListener('click', () => {
@@ -603,6 +616,7 @@ function setupWizard() {
         renderContextUi();
       }
       renderChoiceSteps();
+      syncUrl();
       const next = nextStepFrom(step);
       if (next) pushNav('wizard', next, 'fwd');
     });
@@ -1081,9 +1095,11 @@ function assignFiles(list, slotHint) {
 
 // The species and the run line that came with an example or an ENA fetch.
 function forgetRunRecord() {
+  state.accession = null;
   forgetAutoSpecies();
   const meta = document.getElementById('run-meta');
   if (meta) { meta.hidden = true; meta.textContent = ''; }
+  syncUrl();
 }
 
 // Back to step 1: no files, and nothing left over from a fetched run.
@@ -1205,6 +1221,7 @@ function setupSpecies() {
     state.speciesAuto = false;
     pointfinderSpeciesChanged();
     renderSpeciesUi();
+    syncUrl();
   });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
@@ -1258,6 +1275,7 @@ function setSpecies(text, auto) {
   pointfinderSpeciesChanged();
   renderSpeciesUi();
   if (currentStep === 'review') renderReviewSummary();
+  syncUrl();
 }
 
 function forgetAutoSpecies() {
@@ -1291,10 +1309,12 @@ function setupSliders() {
   id.addEventListener('input', () => {
     document.getElementById('slider-id-val').textContent = id.value;
     updateThreshResetBtn();
+    syncUrl();
   });
   cov.addEventListener('input', () => {
     document.getElementById('slider-cov-val').textContent = cov.value;
     updateThreshResetBtn();
+    syncUrl();
   });
   updateThreshResetBtn();
 }
@@ -1404,9 +1424,11 @@ async function loadExample() {
       const file = new File([data], spec.name, { type: 'application/gzip' });
       setFile(spec.slot, file);
     }
+    state.accession = EXAMPLE.accession;
     setSpecies(EXAMPLE.species, true);
     showUploadNote('');
     loaded = true;
+    syncUrl();
     term.push('Ready. Step through the options or press Next to use defaults.', 'ok');
   } catch (err) {
     term.push('Failed to load example: ' + err.message, 'error');
@@ -1496,6 +1518,7 @@ function toggleDb(key, on) {
   }
   renderDbUi();
   updateRunButton();
+  syncUrl();
 }
 
 // Download an index unless it's cached or already downloading. Errors are
@@ -1740,12 +1763,14 @@ async function doFetchRun({ speciesOverride = null } = {}) {
     metaEl.innerHTML = `<b>${esc(run.organism)}</b> · ${esc([kind, run.instrument].filter(Boolean).join(', '))} · ${formatBytes(run.totalBytes)}`;
     term.push(`Detected: ${[run.organism, kind, run.instrument].filter(Boolean).join(' · ')} (${formatBytes(run.totalBytes)})`, 'ok');
 
+    state.accession = run.accession;
     setReadType(run.readType, `${kind[0].toUpperCase() + kind.slice(1)}, from the ENA run record.`);
     if (speciesOverride) {
       setSpecies(speciesOverride, false);
     } else {
       setSpecies(await speciesFromOrganism(run.organism), true);
     }
+    syncUrl();
     showUploadNote('');
     if (run.listedLayout === 'paired' && run.layout !== 'paired' && run.readType !== 'nanopore') {
       term.push('ENA lists this run as paired-end, but its files are not an R1/R2 pair (_1 and _2), so it runs as single-end.', 'warn');
@@ -2093,10 +2118,13 @@ function renderComprehensive({ qc, qcHtml, qcReads, host, context, analysisFiles
     host: removeHost ? { stats: host?.stats || null, error: host?.error || null, seconds: host?.seconds ?? null } : null,
     context: context || null,
     species: state.species,
+    standard: state.standard,
     nerdMode: state.nerdMode,
     pointRun,
     version: APP_VERSION,
+    getReproducibleUrl: () => (state.accession ? buildShareUrl({ autorun: true }) : null),
     onSpeciesChange: (text) => setSpecies(text, false),
+    onStandardChange: (std) => { state.standard = std || 'clsi'; syncUrl(); },
     onAbundanceChange: (tableAbundance) => refreshTableAbundance(area, tableAbundance),
     onCsv: (name, text) => {
       if (text == null) delete dlFiles[name];
@@ -2206,7 +2234,10 @@ function downloadAiDossierJson() {
   );
 }
 
-// Parse URL query parameters for shareable & AI-generated deep links.
+// Parse URL query parameters for shareable & AI-generated deep links, and keep
+// the browser URL bar updated live via history.replaceState as selections change
+// so any public ENA/SRA run (or pipeline preset) can be copied straight from the
+// address bar and repeated identically.
 const DB_ALIASES = {
   resfinder: 'resfinder',
   card: 'card_homolog',
@@ -2215,6 +2246,72 @@ const DB_ALIASES = {
   vfdb_core: 'vfdb_core',
   pointfinder: 'pointfinder',
 };
+
+const DB_SHORT = {
+  resfinder: 'resfinder',
+  card_homolog: 'card',
+  vfdb_core: 'vfdb',
+  pointfinder: 'pointfinder',
+};
+
+const INITIAL_ENGINE_PARAM = (() => {
+  try {
+    const e = new URLSearchParams(location.search).get('engine');
+    return e === 'wasm32' || e === 'wasm64' ? e : null;
+  } catch (_) {
+    return null;
+  }
+})();
+
+let urlSyncReady = false;
+let pendingAutorun = false;
+
+function buildShareParams({ view = currentView, autorun = null } = {}) {
+  const params = new URLSearchParams();
+  if (INITIAL_ENGINE_PARAM) params.set('engine', INITIAL_ENGINE_PARAM);
+  if (state.accession) params.set('run', state.accession);
+  if (state.species) params.set('species', state.species);
+
+  const dbs = selectedDbs();
+  const isDefaultDbs = dbs.length === 2 && dbs.includes('resfinder') && dbs.includes('pointfinder');
+  if (dbs.length && !isDefaultDbs) {
+    params.set('dbs', dbs.length === 4 ? 'all' : dbs.map(k => DB_SHORT[k] || k).join(','));
+  }
+
+  if (state.runFastp) params.set('qc', '1');
+  if (state.removeHost) params.set('host', '1');
+  if (!state.runContext && state.readType === 'paired') params.set('context', '0');
+
+  const idVal = parseInt(document.getElementById('slider-id')?.value || '90', 10);
+  const covVal = parseInt(document.getElementById('slider-cov')?.value || '90', 10);
+  if (Number.isFinite(idVal) && idVal !== 90) params.set('id', String(idVal));
+  if (Number.isFinite(covVal) && covVal !== 90) params.set('cov', String(covVal));
+  if (state.standard && state.standard !== 'clsi') params.set('std', state.standard);
+
+  const wantAuto = autorun !== null ? autorun : (pendingAutorun || view === 'results' || view === 'gene');
+  if (state.accession && wantAuto) params.set('autorun', '1');
+  return params;
+}
+
+function buildSharePath(opts = {}) {
+  const qs = buildShareParams(opts).toString();
+  return location.pathname + (qs ? '?' + qs : '') + (location.hash || '');
+}
+
+function buildShareUrl(opts = {}) {
+  return location.origin + buildSharePath(opts);
+}
+
+function syncUrl(opts = {}) {
+  if (!urlSyncReady) return;
+  try {
+    const next = buildSharePath(opts);
+    const cur = location.pathname + location.search + (location.hash || '');
+    if (next !== cur) {
+      history.replaceState(history.state, '', next);
+    }
+  } catch (_) { /* ignore on restricted origins (e.g. file://) */ }
+}
 
 function parseBoolParam(v) {
   if (v == null) return null;
@@ -2228,6 +2325,7 @@ function applyUrlParams() {
   const params = new URLSearchParams(location.search);
   const rawAcc = (params.get('run') || params.get('accession') || '').trim();
   const runAccession = /^[ESD]RR\d+$/i.test(rawAcc) ? rawAcc.toUpperCase() : null;
+  if (runAccession) state.accession = runAccession;
   const speciesOverride = (params.get('species') || '').trim() || null;
 
   const dbsParam = (params.get('dbs') || '').trim();
@@ -2274,14 +2372,20 @@ function applyUrlParams() {
     if (el) el.value = String(v);
     if (lbl) lbl.textContent = String(v);
   }
+  const stdParam = (params.get('std') || params.get('standard') || '').trim().toLowerCase();
+  if (stdParam === 'clsi' || stdParam === 'eucast') state.standard = stdParam;
+
   if (speciesOverride) setSpecies(speciesOverride, false);
   renderChoiceSteps();
   updateThreshResetBtn?.();
 
+  const autorun = parseBoolParam(params.get('autorun')) === true;
+  if (runAccession && autorun) pendingAutorun = true;
+
   return {
     runAccession,
     speciesOverride,
-    autorun: parseBoolParam(params.get('autorun')) === true,
+    autorun,
   };
 }
 
@@ -2295,10 +2399,13 @@ function registerAgentHooks() {
       running: state.running,
       loadingReads: state.loadingReads,
       hasResults: Boolean(current?.report),
+      accession: state.accession || null,
       sampleName: current?.sampleName || null,
       species: state.species || null,
       selectedDbs: [...state.selectedDbs],
+      shareUrl: buildShareUrl(),
     }),
+    getShareUrl: () => buildShareUrl(),
     getDossier: () => current?.report?.getDossier?.() || null,
     getDossierMarkdown: () => {
       const d = current?.report?.getDossier?.();
@@ -2553,6 +2660,9 @@ function bindArgjacentCard(area) {
           log: (msg, level) => term.push(msg, level),
         });
         current.context = ctx;
+        state.runContext = true;
+        renderChoiceSteps();
+        syncUrl();
         attachContextToDownloads(current.dlFiles, ctx);
         current.report?.setContext?.(ctx);
         refreshTableContextBadges(area, ctx);

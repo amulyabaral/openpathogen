@@ -391,6 +391,7 @@ export function buildAiDossier({
   pointRun = null,
   version = 'dev',
   analyzedAt = null,
+  reproducibleUrl = null,
 } = {}) {
   const th = normaliseThresholds(thresholds);
   const model = buildUnifiedModel(results, th);
@@ -706,6 +707,7 @@ export function buildAiDossier({
       read_type: readType,
       input_files: (inputNames || []).map(basename),
       analyzed_at: analyzedAt || new Date().toISOString(),
+      reproducible_url: reproducibleUrl || null,
       thresholds: {
         min_identity_pct: Math.round(th.identity * 100),
         min_coverage_pct: Math.round(th.coverage * 100),
@@ -776,6 +778,9 @@ export function formatAiDossierMarkdown(d) {
     lines.push(`- **Flanking genomic context (${gc.tool}):** ${gc.contexts_reconstructed} contexts across ${gc.target_genes} genes (${gc.contexts_ge_1kb_certified} >=1 kb certified, ${gc.two_sided_pairs} two-sided pairs)`);
   }
   lines.push(`- **Analyzed:** ${s.analyzed_at || ''}`);
+  if (s.reproducible_url) {
+    lines.push(`- **Repeatable URL:** ${s.reproducible_url}`);
+  }
   lines.push('');
 
   // Acquired resistance genes
