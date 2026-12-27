@@ -6,7 +6,7 @@ import { fetchAssetWithProgress } from './assets.js';
 import { lookupRun } from './fetch-run.js';
 import { loadAssociations, resolveSpecies } from './cabbage.js';
 import { describeHit, describeFunction, cardAroUrl } from './genes.js';
-import { mountReport, DB_NAMES, computeAbundance, fmtRel, fmtFpkm, fmtClr } from './report.js';
+import { mountReport, DB_NAMES, fmtRel, fmtFpkm, fmtClr } from './report.js';
 import { mapstatOf } from './evidence.js';
 import { ENGINE, WASM32_INPUT_WARN_BYTES } from './engine.js';
 import {
@@ -2080,6 +2080,7 @@ function renderComprehensive({ qc, qcHtml, qcReads, host, context, analysisFiles
     nerdMode: state.nerdMode,
     pointRun,
     onSpeciesChange: (text) => setSpecies(text, false),
+    onAbundanceChange: (tableAbundance) => refreshTableAbundance(area, tableAbundance),
     onCsv: (name, text) => {
       if (text == null) delete dlFiles[name];
       else dlFiles[name] = { data: new TextEncoder().encode(text), binary: true };
@@ -2494,6 +2495,52 @@ function refreshTableContextBadges(area, context) {
   });
 }
 
+const AB_REASON_TIPS = {
+  intrinsic: 'Intrinsic to species (excluded from acquired resistance abundance)',
+  otherCard: 'No drug class in ResFinder (excluded from acquired resistance abundance)',
+  partial: 'Partial hit (excluded from compositional abundance)',
+};
+
+function refreshTableAbundance(area, tableAbundance) {
+  if (!current?.results || !tableAbundance) return;
+  current.results.forEach((r, i) => {
+    if (!r || r.database === 'pointfinder') return;
+    const sec = area.querySelector(`[data-section="${i}"]`);
+    if (!sec) return;
+    sec.querySelectorAll('tr[data-template]').forEach((tr) => {
+      const entry = tableAbundance.get(`${i}\0${tr.dataset.template}`);
+      const ab = entry?.ab || null;
+      const reasonTip = entry?.reason ? (AB_REASON_TIPS[entry.reason] || '') : '';
+      const tdRel = tr.querySelector('td[data-k="rel"]');
+      if (tdRel) {
+        if (ab?.rel != null) {
+          tdRel.dataset.v = String(ab.rel);
+          tdRel.textContent = fmtRel(ab.rel);
+          tdRel.title = '';
+        } else {
+          tdRel.dataset.v = '';
+          tdRel.textContent = '—';
+          tdRel.title = reasonTip;
+        }
+      }
+      const tdClr = tr.querySelector('td[data-k="clr"]');
+      if (tdClr) {
+        if (ab?.clr != null && !ab.clrSingleton) {
+          tdClr.dataset.v = String(ab.clr);
+          tdClr.textContent = fmtClr(ab.clr);
+          tdClr.title = '';
+        } else {
+          tdClr.dataset.v = '';
+          tdClr.textContent = '—';
+          tdClr.title = ab?.clrSingleton
+            ? `CLR requires at least 2 detected ${entry.pool === 'vf' ? 'virulence factors' : 'resistance genes'}`
+            : reasonTip;
+        }
+      }
+    });
+  });
+}
+
 function renderResTable(called, partial, result, context = null) {
   const db = result.database;
   const ms = mapstatOf(result);
@@ -2510,8 +2557,8 @@ function renderResTable(called, partial, result, context = null) {
     return (frags * 1e9) / (len * ms.totalFragments);
   };
   const fpkmMap = new Map([...called, ...partial].map(h => [h, hitFpkm(h)]));
-  const ab = computeAbundance(called, h => ({ depth: h.numbers?.depth, fpkm: fpkmMap.get(h) }));
-  const showFpkm = ab.hasFpkm || [...fpkmMap.values()].some(v => v != null);
+  const showFpkm = [...fpkmMap.values()].some(v => v != null && Number.isFinite(v));
+  const poolLabel = db === 'vfdb_core' ? 'detected virulence factors' : 'acquired resistance genes';
 
   const cols = [
     { key: 'gene', label: 'Gene', width: 146 },
@@ -2519,9 +2566,9 @@ function renderResTable(called, partial, result, context = null) {
     { key: 'id', label: 'Id', width: 60, title: 'Identical bases over the aligned part of the gene (KMA Query_Identity)' },
     { key: 'cov', label: 'Cov', width: 62, title: 'Aligned part of the gene over its full length (KMA Template_Coverage)' },
     { key: 'depth', label: 'Depth', width: 62 },
-    { key: 'rel', label: 'Rel. %', width: 64, title: 'Gene-length-adjusted relative abundance (% of called genes, TPM-equivalent)' },
+    { key: 'rel', label: 'Rel. %', width: 64, title: `Gene-length-adjusted relative abundance (% of ${poolLabel}, TPM-equivalent)` },
     ...(showFpkm ? [{ key: 'fpkm', label: 'FPKM', width: 62, title: 'Fragments per kilobase per million input fragments' }] : []),
-    { key: 'clr', label: 'CLR', width: 58, title: 'Centered log-ratio: ln(depth / geometric mean of called genes)' },
+    { key: 'clr', label: 'CLR', width: 58, title: `Centered log-ratio: ln(depth / geometric mean of ${poolLabel})` },
   ];
   let html = '<div class="table-wrap"><table class="res-table"><colgroup>';
   for (const c of cols) html += c.width ? `<col style="width:${c.width}px">` : '<col>';
@@ -2554,7 +2601,6 @@ function renderResTable(called, partial, result, context = null) {
       + ctxMark
       + (warnings.length ? ` <span class="rep-tag rep-tag-warn" title="${esc(warnings.join(' '))} Open the gene to see its reads.">check alignment</span>` : '');
     const n = h.numbers || {};
-    const mAb = status === 'called' ? ab.byItem.get(h) : null;
     const fpkmVal = fpkmMap.get(h);
     const cells = {
       gene: [hit.name, `<button type="button" class="gv-link" title="${esc(row.Template + pooledFrom)}">${esc(hit.name)}</button>${marks}`],
@@ -2562,9 +2608,9 @@ function renderResTable(called, partial, result, context = null) {
       id: [n.identity, fmtNum(n.identity, 1, '%')],
       cov: [n.coverage, fmtNum(n.coverage, 1, '%')],
       depth: [n.depth, fmtNum(n.depth, 1, '×')],
-      rel: [mAb?.rel, mAb?.rel != null ? fmtRel(mAb.rel) : '—'],
+      rel: [null, '—'],
       fpkm: [fpkmVal, fpkmVal != null ? fmtFpkm(fpkmVal) : '—'],
-      clr: [mAb?.clr != null && !mAb.clrSingleton ? mAb.clr : null, mAb?.clr != null && !mAb.clrSingleton ? fmtClr(mAb.clr) : '—'],
+      clr: [null, '—'],
     };
     html += `<tr data-template="${esc(row.Template || '')}"${status === 'partial' ? ' class="row-partial"' : ''}>`;
     for (const c of cols) {

@@ -257,9 +257,9 @@ const ROW_CHEV = '<svg class="simple-chev" viewBox="0 0 16 16" aria-hidden="true
 
 const AB_METRICS = [
   { key: 'depth', label: 'Depth', col: 'Depth', tip: 'Sequencing depth (×): aligned bases divided by gene length' },
-  { key: 'rel', label: 'Rel. %', col: 'Rel. %', tip: 'Gene-length-adjusted relative abundance (% of detected genes, TPM-equivalent)' },
+  { key: 'rel', label: 'Rel. %', col: 'Rel. %', tip: 'Gene-length-adjusted relative abundance (% within resistance or virulence genes, TPM-equivalent)' },
   { key: 'fpkm', label: 'FPKM', col: 'FPKM', tip: 'Fragments per kilobase per million input fragments (normalized for gene length and sequencing depth)' },
-  { key: 'clr', label: 'CLR', col: 'CLR', tip: 'Centered log-ratio: ln(depth / geometric mean of detected genes). Depth-invariant for metagenomes.' },
+  { key: 'clr', label: 'CLR', col: 'CLR', tip: 'Centered log-ratio: ln(depth / geometric mean within resistance or virulence genes). Depth-invariant for metagenomes.' },
 ];
 
 // Gene-length-adjusted abundance metrics for one set of detected genes.
@@ -289,8 +289,7 @@ export function computeAbundance(items, getHit) {
   let maxAbsClr = 1;
   for (const r of raw) {
     const rel = (sumDepth > 0 && r.depth != null) ? (100 * r.depth / sumDepth) : null;
-    const clr = (meanLog != null && r.depth != null) ? (Math.log(r.depth) - meanLog)
-      : (posCount === 1 && r.depth != null ? 0 : null);
+    const clr = (meanLog != null && r.depth != null) ? (Math.log(r.depth) - meanLog) : null;
     if (clr != null && Math.abs(clr) > maxAbsClr) maxAbsClr = Math.abs(clr);
     byItem.set(r.item, {
       depth: r.depth, rel, fpkm: r.fpkm, clr, clrSingleton: posCount === 1, nGenes: posCount,
@@ -312,7 +311,8 @@ function abTooltip(ab) {
   if (ab.depth != null) bits.push(`${fmtDepth(ab.depth)} depth`);
   if (ab.rel != null) bits.push(`${fmtRel(ab.rel)} rel. abundance`);
   if (ab.fpkm != null) bits.push(`${fmtFpkm(ab.fpkm)} FPKM`);
-  if (ab.clr != null) bits.push(`CLR ${fmtClr(ab.clr)}${ab.clrSingleton ? ' (1 gene only)' : ''}`);
+  if (ab.clr != null && !ab.clrSingleton) bits.push(`CLR ${fmtClr(ab.clr)}`);
+  else if (ab.clrSingleton) bits.push('CLR n/a (requires ≥2 genes)');
   return bits.join(' · ');
 }
 
@@ -321,7 +321,7 @@ function renderAbundanceCell(ab, metric) {
   const tip = abTooltip(ab);
   let val = '—', unit = '';
   if (metric === 'clr') {
-    if (ab.clr != null) { val = fmtClr(ab.clr); unit = ' CLR'; }
+    if (ab.clr != null && !ab.clrSingleton) { val = fmtClr(ab.clr); unit = ' CLR'; }
   } else if (metric === 'rel') {
     if (ab.rel != null) { val = fmtRel(ab.rel); unit = ' rel'; }
   } else if (metric === 'fpkm') {
@@ -381,6 +381,7 @@ export function mountReport(el, ctx) {
     nerd: !!ctx.nerdMode,
     metric: 'depth',
   };
+  let lastAbSpecies = Symbol();
 
   el.addEventListener('click', (e) => {
     const mBtn = e.target.closest('.ab-seg-btn');
@@ -443,7 +444,26 @@ export function mountReport(el, ctx) {
     }
     const amrAb = computeAbundance(acquired, e => e.best);
     const vfAb = computeAbundance(model.vfRan ? model.vf : [], h => h);
-    return { species, intrinsic, acquired, groups, evByGene, evByMut, pointEv, amrAb, vfAb };
+    const tableAbundance = new Map();
+    for (const e of acquired) {
+      const ab = amrAb.byItem.get(e);
+      if (!ab) continue;
+      for (const h of e.hits) tableAbundance.set(`${h.section}\0${h.template}`, { ab, pool: 'amr' });
+    }
+    for (const e of intrinsic.keys()) {
+      for (const h of e.hits) tableAbundance.set(`${h.section}\0${h.template}`, { ab: null, reason: 'intrinsic' });
+    }
+    for (const h of model.otherCard) {
+      tableAbundance.set(`${h.section}\0${h.template}`, { ab: null, reason: 'otherCard' });
+    }
+    for (const h of (model.vfRan ? model.vf : [])) {
+      const ab = vfAb.byItem.get(h);
+      if (ab) tableAbundance.set(`${h.section}\0${h.template}`, { ab, pool: 'vf' });
+    }
+    for (const h of model.partial) {
+      tableAbundance.set(`${h.section}\0${h.template}`, { ab: null, reason: 'partial' });
+    }
+    return { species, intrinsic, acquired, groups, evByGene, evByMut, pointEv, amrAb, vfAb, tableAbundance };
   }
 
   function bindInteractiveControls() {
@@ -496,6 +516,10 @@ export function mountReport(el, ctx) {
     renderReport(d);
     bindInteractiveControls();
     emitCsv(d.species, d.evByGene, d.evByMut);
+    if (st.species !== lastAbSpecies) {
+      lastAbSpecies = st.species;
+      ctx.onAbundanceChange?.(d.tableAbundance);
+    }
   }
 
   function renderReportHeader(d) {
@@ -544,7 +568,7 @@ export function mountReport(el, ctx) {
 
     if (acquired.length) {
       const toggle = !toggleShown ? (toggleShown = true, renderMetricToggle(metric, hasFpkm)) : '';
-      const clrHint = metric === 'clr' && amrAb.count < 2 ? '<p class="simple-metric-note">CLR compares abundance against the geometric mean and requires at least 2 detected genes.</p>' : '';
+      const clrHint = metric === 'clr' && amrAb.count < 2 ? '<p class="simple-metric-note">CLR compares abundance against the geometric mean and requires at least 2 detected resistance genes.</p>' : '';
       bodyHtml += `<section class="simple-sec"><div class="simple-sec-head"><h3 class="simple-sec-title">Resistance genes (${acquired.length})</h3>${toggle}</div>${clrHint}`;
       groups.forEach((grp, gi) => {
         const colHeads = gi === 0
@@ -606,7 +630,8 @@ export function mountReport(el, ctx) {
       const rank = (c) => { const i = VF_ORDER.indexOf(c); return i < 0 ? VF_ORDER.length : i; };
       const ordered = [...cats.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]));
       const toggle = !toggleShown ? (toggleShown = true, renderMetricToggle(metric, hasFpkm)) : '';
-      bodyHtml += `<section class="simple-sec"><div class="simple-sec-head"><h3 class="simple-sec-title">Virulence factors (${vfHits.length})</h3>${toggle}</div>`;
+      const vfClrHint = metric === 'clr' && vfAb.count < 2 ? '<p class="simple-metric-note">CLR compares abundance against the geometric mean and requires at least 2 detected virulence factors.</p>' : '';
+      bodyHtml += `<section class="simple-sec"><div class="simple-sec-head"><h3 class="simple-sec-title">Virulence factors (${vfHits.length})</h3>${toggle}</div>${vfClrHint}`;
       ordered.forEach(([cat, hits], ci) => {
         const colHeads = ci === 0
           ? `<span class="simple-col-heads"><span class="col-pct" title="Sequence identity over the aligned part of the gene">Id</span><span class="col-pct" title="Coverage across the full gene length">Cov</span><span class="col-ab" title="${esc(metricMeta.tip)}">${esc(metricMeta.col)}</span><span class="col-chev" aria-hidden="true"></span></span>`
@@ -941,7 +966,7 @@ export function mountReport(el, ctx) {
     ctx.onCsv('cabbage_predictions.csv', lines.join('\n') + '\n');
   }
 
-  return { setSpecies, setContext, setNerdMode, getGeneInfo };
+  return { setSpecies, setContext, setNerdMode, getGeneInfo, getTableAbundance: () => computeDerived().tableAbundance };
 }
 
 function contextFact(c) {
