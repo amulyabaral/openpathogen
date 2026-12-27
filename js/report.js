@@ -532,6 +532,33 @@ export function mountReport(el, ctx) {
     emitCsv(d.species, d.evByGene, d.evByMut);
   }
 
+  function renderReportHeader(d) {
+    const { species } = d;
+    const sample = ctx.sampleName || 'sample';
+    const dbs = ctx.results.map(r => DB_NAMES[r.database] || r.dbLabel).join(', ');
+    const th = ctx.thresholds;
+    const standardOptions = Object.entries(STANDARDS)
+      .map(([k, s]) => `<option value="${k}" title="${esc(s.detail)}"${k === st.standard ? ' selected' : ''}>${esc(s.label)}</option>`).join('');
+    const showStd = !!(st.assoc && st.assoc.standards.length > 1 && species);
+    const facts = [
+      ['Species', `<input type="text" class="rep-species-input" id="rep-species" list="species-list" autocomplete="off" spellcheck="false" placeholder="Enter species (optional)" value="${esc(st.species)}" aria-label="Species"><span class="print-only rep-species-print">${esc(st.species || 'not given')}</span><span class="rep-species-status">${esc(st.species && st.assoc && !species ? 'not in CABBAGE' : '')}</span>`],
+      ['Reads', esc([READ_TYPES[ctx.readType], (ctx.inputNames || []).join(', ')].filter(Boolean).join(' · '))],
+      ['Databases', esc(dbs) + (th ? ` · ${esc(describeThresholds(th))}` : '')],
+      ['Breakpoints', `<select id="rep-standard" class="rep-standard" aria-label="Breakpoint standard for the CABBAGE rates">${standardOptions}</select><span class="print-only rep-standard-print">${esc(STANDARDS[st.standard]?.label || st.standard)}</span>`, 'rep-fact-standard', !showStd],
+    ];
+    if (ctx.qc) facts.push(['Read quality', `<span class="qc-${esc(ctx.qc.tone)}">${esc(ctx.qc.text)}</span>`]);
+    if (ctx.host) facts.push(['Human reads', hostFact(ctx.host)]);
+    facts.push(['Genomic context', contextFact(st.context), 'rep-fact-context', !st.context]);
+    facts.push(['Analyzed', esc(analyzedWhen)]);
+
+    const alertHint = st.nerd ? 'Open the Run log below for details.' : 'Turn on Nerd mode to inspect the run log.';
+    return `<header class="report-head">
+      <h2 class="report-title" id="rep-title">Results for ${esc(sample)}</h2>
+      ${model.failed.length ? `<p class="rep-alert">${esc(model.failed.join(' and '))} failed. ${alertHint}</p>` : ''}
+      <dl class="report-facts">${facts.map(([k, v, id, hidden]) => `<div${id ? ` id="${id}"` : ''}${hidden ? ' hidden' : ''}><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+    </header>`;
+  }
+
   function renderSimple(d) {
     const { species, intrinsic, acquired, groups, pointEv, amrAb, vfAb } = d;
     const foundMuts = pointEv?.found || [];
@@ -542,70 +569,22 @@ export function mountReport(el, ctx) {
     const metricMeta = AB_METRICS.find(m => m.key === metric) || AB_METRICS[0];
     let toggleShown = false;
 
-    // Concise summary headline
-    const counts = [];
-    if (model.amrRan.length && acquired.length) {
-      counts.push(`${acquired.length} resistance gene${acquired.length === 1 ? '' : 's'}`);
-    }
-    if (mutEntries.length) {
-      counts.push(`${foundMuts.length} point mutation${foundMuts.length === 1 ? '' : 's'}`);
-    }
-    if (vfHits.length) {
-      counts.push(`${vfHits.length} virulence factor${vfHits.length === 1 ? '' : 's'}`);
-    }
-    let headline;
-    if (counts.length) headline = counts.join(' · ');
-    else if (model.failed.length && !model.amrRan.length && !model.vfRan) headline = 'Analysis failed';
-    else if (model.amrRan.length || model.point) headline = 'No resistance genes found';
-    else headline = 'No virulence factors found';
-
-    // High-signal status chips only when noteworthy
-    const chips = [];
-    if (model.failed.length) {
-      chips.push(`<span class="simple-chip is-bad">${esc(model.failed.join(' and '))} failed · enable Nerd mode for log</span>`);
-    }
-    if (ctx.qc && ctx.qc.tone !== 'ok') {
-      chips.push(`<span class="simple-chip is-${esc(ctx.qc.tone)}">QC: ${esc(ctx.qc.text)}</span>`);
-    }
-    if (ctx.host) {
-      if (ctx.host.stats) {
-        const s = ctx.host.stats;
-        const removed = s.readsIn - s.readsOut;
-        const p = s.readsIn ? removed / s.readsIn : 0;
-        const share = p > 0 && p < 0.001 ? '<0.1%' : (100 * p).toFixed(1) + '%';
-        chips.push(`<span class="simple-chip">${esc(share)} human reads removed</span>`);
-      } else {
-        chips.push('<span class="simple-chip is-warn">Human read removal failed</span>');
-      }
-    }
+    let bodyHtml = '';
     if (pointEv?.speciesMatch?.total && pointEv.speciesMatch.matched < pointEv.speciesMatch.total / 2) {
-      chips.push(`<span class="simple-chip is-warn">Low ${esc(shortSpecies(pointEv.label))} gene match (${pointEv.speciesMatch.matched}/${pointEv.speciesMatch.total})</span>`);
+      bodyHtml += `<p class="rep-note rep-warn">Only ${pointEv.speciesMatch.matched} of ${pointEv.speciesMatch.total} ${esc(shortSpecies(pointEv.label))} PointFinder genes matched — check the species.</p>`;
     }
-    const statusText = st.species && st.assoc && !species ? 'not in CABBAGE' : '';
-
-    let html = `<article class="simple-report" aria-labelledby="rep-title">
-      <header class="simple-head">
-        <h2 class="simple-headline" id="rep-title">${esc(headline)}</h2>
-        <div class="simple-species">
-          <label for="rep-species">Species</label>
-          <input type="text" class="rep-species-input" id="rep-species" list="species-list" autocomplete="off" spellcheck="false" placeholder="Optional (e.g. S. aureus)" value="${esc(st.species)}" aria-label="Species">
-          <span class="print-only rep-species-print">${esc(st.species || 'not given')}</span>
-          ${statusText ? `<span class="rep-species-status">${esc(statusText)}</span>` : ''}
-        </div>
-        ${chips.length ? `<div class="simple-chips">${chips.join('')}</div>` : ''}
-      </header>`;
 
     const hasPrimary = acquired.length > 0 || mutEntries.length > 0 || vfHits.length > 0;
 
     if (acquired.length) {
       const toggle = !toggleShown ? (toggleShown = true, renderMetricToggle(metric, hasFpkm)) : '';
       const clrHint = metric === 'clr' && amrAb.count < 2 ? '<p class="simple-metric-note">CLR compares abundance against the geometric mean and requires at least 2 detected genes.</p>' : '';
-      html += `<section class="simple-sec"><div class="simple-sec-head"><h3 class="simple-sec-title">Resistance genes</h3>${toggle}</div>${clrHint}`;
+      bodyHtml += `<section class="simple-sec"><div class="simple-sec-head"><h3 class="simple-sec-title">Resistance genes (${acquired.length})</h3>${toggle}</div>${clrHint}`;
       groups.forEach((grp, gi) => {
         const colHeads = gi === 0
           ? `<span class="simple-col-heads"><span class="col-ab">${esc(metricMeta.col)}</span><span class="col-cov">Cov</span><span class="col-chev" aria-hidden="true"></span></span>`
           : '';
-        html += `<div class="simple-group"><div class="simple-group-head"><span class="simple-group-name">${esc(grp.g.label)}</span>${colHeads}</div><div class="simple-list">`;
+        bodyHtml += `<div class="simple-group"><div class="simple-group-head"><span class="simple-group-name">${esc(grp.g.label)}</span>${colHeads}</div><div class="simple-list">`;
         for (const item of grp.items) {
           const e = item.e;
           const drugs = antibioticPhrase(grp.g.key, item.abs);
@@ -623,18 +602,18 @@ export function mountReport(el, ctx) {
           ].filter(Boolean).join('');
           const abCell = renderAbundanceCell(amrAb.byItem.get(e), amrAb, metric);
           const covCell = renderCovCell(e.best, e.warnings.length > 0);
-          html += `<button type="button" class="simple-row gene-btn" data-sec="${e.best.section}" data-template="${esc(e.best.template)}">`
+          bodyHtml += `<button type="button" class="simple-row gene-btn" data-sec="${e.best.section}" data-template="${esc(e.best.template)}">`
             + `<span class="simple-row-main"><span class="simple-row-top"><span class="simple-gene">${esc(e.gene)}</span>${tags}</span>`
             + `<span class="simple-sub">${mechTxt}${esc(drugTxt)}</span></span>`
             + `<span class="simple-metrics">${abCell}${covCell}</span>${ROW_CHEV}</button>`;
         }
-        html += '</div></div>';
+        bodyHtml += '</div></div>';
       });
-      html += '</section>';
+      bodyHtml += '</section>';
     }
 
     if (mutEntries.length) {
-      html += '<section class="simple-sec"><div class="simple-sec-head"><h3 class="simple-sec-title">Point mutations</h3></div><div class="simple-list">';
+      bodyHtml += `<section class="simple-sec"><div class="simple-sec-head"><h3 class="simple-sec-title">Point mutations (${foundMuts.length})</h3></div><div class="simple-list">`;
       for (const e of mutEntries) {
         const m = e[0];
         const label = e.length > 1 ? `${m.gene} (${e.length} mutations)` : mutationLabel(m);
@@ -642,12 +621,12 @@ export function mountReport(el, ctx) {
           ? `${fmtN(Math.min(...e.map(x => x.depth)))}–${fmtN(Math.max(...e.map(x => x.depth)))}×`
           : `${fmtN(m.depth)}×`;
         const shareTag = m.share != null && m.share < 0.95 ? `<span class="rep-tag rep-tag-muted">${Math.round(100 * m.share)}% reads</span>` : '';
-        html += `<button type="button" class="simple-row gene-btn" data-sec="${model.point.section}" data-template="${esc(m.template)}">`
+        bodyHtml += `<button type="button" class="simple-row gene-btn" data-sec="${model.point.section}" data-template="${esc(m.template)}">`
           + `<span class="simple-row-main"><span class="simple-row-top"><span class="simple-gene">${esc(label)}</span>${shareTag}</span>`
           + `<span class="simple-sub"><span class="simple-mech">Chromosomal mutation</span> · ${esc(mutationDrugs(m))}</span></span>`
           + `<span class="simple-metrics simple-metrics-point"><span class="ab-val" title="Read depth at mutation">${esc(depthStr)}</span></span>${ROW_CHEV}</button>`;
       }
-      html += '</div></section>';
+      bodyHtml += '</div></section>';
     }
 
     if (vfHits.length) {
@@ -660,32 +639,32 @@ export function mountReport(el, ctx) {
       const rank = (c) => { const i = VF_ORDER.indexOf(c); return i < 0 ? VF_ORDER.length : i; };
       const ordered = [...cats.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]));
       const toggle = !toggleShown ? (toggleShown = true, renderMetricToggle(metric, hasFpkm)) : '';
-      html += `<section class="simple-sec"><div class="simple-sec-head"><h3 class="simple-sec-title">Virulence factors</h3>${toggle}</div>`;
+      bodyHtml += `<section class="simple-sec"><div class="simple-sec-head"><h3 class="simple-sec-title">Virulence factors (${vfHits.length})</h3>${toggle}</div>`;
       ordered.forEach(([cat, hits], ci) => {
         const colHeads = ci === 0
           ? `<span class="simple-col-heads"><span class="col-ab">${esc(metricMeta.col)}</span><span class="col-cov">Cov</span><span class="col-chev" aria-hidden="true"></span></span>`
           : '';
-        html += `<div class="simple-group"><div class="simple-group-head"><span class="simple-group-name">${esc(cat)}</span>${colHeads}</div><div class="simple-list">`;
+        bodyHtml += `<div class="simple-group"><div class="simple-group-head"><span class="simple-group-name">${esc(cat)}</span>${colHeads}</div><div class="simple-list">`;
         for (const h of hits) {
           const factor = h.vf?.factor && h.vf.factor !== h.name ? `<span class="simple-mech">${esc(h.vf.factor)}</span>` : '';
           const prod = h.vf?.product ? (factor ? ` · ${esc(h.vf.product)}` : esc(h.vf.product)) : '';
           const abCell = renderAbundanceCell(vfAb.byItem.get(h), vfAb, metric);
           const covCell = renderCovCell(h, (h.warnings || []).length > 0);
-          html += `<button type="button" class="simple-row gene-btn" data-sec="${h.section}" data-template="${esc(h.template)}">`
+          bodyHtml += `<button type="button" class="simple-row gene-btn" data-sec="${h.section}" data-template="${esc(h.template)}">`
             + `<span class="simple-row-main"><span class="simple-row-top"><span class="simple-gene">${esc(h.name)}</span></span>`
             + `${(factor || prod) ? `<span class="simple-sub">${factor}${prod}</span>` : ''}</span>`
             + `<span class="simple-metrics">${abCell}${covCell}</span>${ROW_CHEV}</button>`;
         }
-        html += '</div></div>';
+        bodyHtml += '</div></div>';
       });
-      html += '</section>';
+      bodyHtml += '</section>';
     }
 
     if (!hasPrimary && !model.failed.length) {
       const emptyMsg = model.amrRan.length
         ? 'No acquired resistance genes or mutations were detected.'
         : 'No virulence factors were detected.';
-      html += `<p class="simple-empty">${esc(emptyMsg)}</p>`;
+      bodyHtml += `<p class="simple-empty">${esc(emptyMsg)}</p>`;
     }
 
     // Secondary findings stay collapsed unless there are no primary hits.
@@ -693,24 +672,24 @@ export function mountReport(el, ctx) {
 
     if (intrinsic.size) {
       const entries = [...intrinsic.keys()].sort((a, b) => a.gene.localeCompare(b.gene, 'en', { sensitivity: 'base' }));
-      html += `<details class="simple-fold"${openSecondary}><summary><span class="ev-name">Intrinsic genes (${entries.length})</span><span class="ev-meta">natural to ${esc(shortSpecies(species || st.species))}</span></summary><div class="simple-list">`;
+      bodyHtml += `<details class="simple-fold"${openSecondary}><summary><span class="ev-name">Intrinsic genes (${entries.length})</span><span class="ev-meta">natural to ${esc(shortSpecies(species || st.species))}</span></summary><div class="simple-list">`;
       for (const e of entries) {
         const groupsOf = [...new Set(e.classes.map(t => classGroup(t).key))];
         const drugs = groupsOf.map(key => antibioticPhrase(key, e.antibiotics)).filter(Boolean).join('; ');
         const mechTxt = e.mechanism ? `<span class="simple-mech">${esc(e.mechanism)}</span> · ` : '';
         const dTxt = e.best.depth != null ? fmtDepth(e.best.depth) : '—';
-        html += `<button type="button" class="simple-row gene-btn" data-sec="${e.best.section}" data-template="${esc(e.best.template)}">`
+        bodyHtml += `<button type="button" class="simple-row gene-btn" data-sec="${e.best.section}" data-template="${esc(e.best.template)}">`
           + `<span class="simple-row-main"><span class="simple-row-top"><span class="simple-gene">${esc(e.gene)}</span><span class="rep-tag rep-tag-muted">intrinsic</span></span>`
           + `<span class="simple-sub">${mechTxt}${esc(drugs ? cap1(drugs) : 'Antibiotics not listed')}</span></span>`
           + `<span class="simple-metrics"><span class="simple-ab"><span class="ab-val">${esc(dTxt)}</span></span>${renderCovCell(e.best)}</span>${ROW_CHEV}</button>`;
       }
-      html += '</div></details>';
+      bodyHtml += '</div></details>';
     }
 
     if (model.partial.length) {
       const hits = model.partial.slice().sort((a, b) => (b.coverage ?? 0) - (a.coverage ?? 0) || a.name.localeCompare(b.name));
       const tag = (h) => (h.by === 'stop' ? 'stop codon' : h.by === 'frameshift' ? 'frameshift' : 'partial');
-      html += `<details class="simple-fold"${openSecondary}><summary><span class="ev-name">Partial genes (${hits.length})</span><span class="ev-meta">incomplete or truncated</span></summary><div class="simple-list">`;
+      bodyHtml += `<details class="simple-fold"${openSecondary}><summary><span class="ev-name">Partial genes (${hits.length})</span><span class="ev-meta">incomplete or truncated</span></summary><div class="simple-list">`;
       for (const h of hits.slice(0, 15)) {
         const mechTxt = h.mechanism ? `<span class="simple-mech">${esc(h.mechanism)}</span> · ` : '';
         const clsTxt = h.classes.length ? `${classGroup(h.classes[0]).label}` : '';
@@ -718,46 +697,29 @@ export function mountReport(el, ctx) {
           ? `${mechTxt}${esc(clsTxt)}`
           : esc(h.coverage != null && h.identity != null ? `${h.identity.toFixed(1)}% identity` : fmtPartial(h));
         const dTxt = h.depth != null ? fmtDepth(h.depth) : '—';
-        html += `<button type="button" class="simple-row gene-btn" data-sec="${h.section}" data-template="${esc(h.template)}">`
+        bodyHtml += `<button type="button" class="simple-row gene-btn" data-sec="${h.section}" data-template="${esc(h.template)}">`
           + `<span class="simple-row-main"><span class="simple-row-top"><span class="simple-gene">${esc(h.name)}</span><span class="rep-tag rep-tag-muted">${tag(h)}</span></span>`
           + `<span class="simple-sub">${sub}</span></span>`
           + `<span class="simple-metrics"><span class="simple-ab"><span class="ab-val">${esc(dTxt)}</span></span>${renderCovCell(h, true)}</span>${ROW_CHEV}</button>`;
       }
-      html += '</div></details>';
+      bodyHtml += '</div></details>';
     }
 
     if (model.otherCard.length) {
       const hits = model.otherCard.slice().sort((a, b) => a.name.localeCompare(b.name));
-      html += `<details class="simple-fold"${openSecondary}><summary><span class="ev-name">Other CARD matches (${hits.length})</span><span class="ev-meta">efflux &amp; regulators</span></summary><div class="simple-fold-body"><div class="simple-vf-grid">`;
+      bodyHtml += `<details class="simple-fold"${openSecondary}><summary><span class="ev-name">Other CARD matches (${hits.length})</span><span class="ev-meta">efflux &amp; regulators</span></summary><div class="simple-fold-body"><div class="simple-vf-grid">`;
       for (const h of hits.slice(0, 20)) {
-        html += `<button type="button" class="simple-vf-btn gene-btn" data-sec="${h.section}" data-template="${esc(h.template)}"><span>${esc(h.name)}</span></button>`;
+        bodyHtml += `<button type="button" class="simple-vf-btn gene-btn" data-sec="${h.section}" data-template="${esc(h.template)}"><span>${esc(h.name)}</span></button>`;
       }
-      html += '</div></div></details>';
+      bodyHtml += '</div></div></details>';
     }
 
-    html += '<p class="simple-hint">Click any gene for details, or turn on Nerd mode for full stats, tables, and logs.</p>';
-    html += '</article>';
-    el.innerHTML = html;
+    bodyHtml += '<p class="simple-hint">Click any gene for details, or toggle Nerd mode for full stats, tables, and logs.</p>';
+    el.innerHTML = `<article class="report" aria-labelledby="rep-title">${renderReportHeader(d)}<div class="report-body simple-report">${bodyHtml}</div></article>`;
   }
 
   function renderNerd(d) {
     const { species, intrinsic, acquired, groups, evByGene, evByMut, pointEv } = d;
-    const sample = ctx.sampleName || 'sample';
-    const dbs = ctx.results.map(r => DB_NAMES[r.database] || r.dbLabel).join(', ');
-    const th = ctx.thresholds;
-    const standardOptions = Object.entries(STANDARDS)
-      .map(([k, s]) => `<option value="${k}" title="${esc(s.detail)}"${k === st.standard ? ' selected' : ''}>${esc(s.label)}</option>`).join('');
-    const showStd = !!(st.assoc && st.assoc.standards.length > 1 && species);
-    const facts = [
-      ['Species', `<input type="text" class="rep-species-input" id="rep-species" list="species-list" autocomplete="off" spellcheck="false" placeholder="Enter species (optional)" value="${esc(st.species)}" aria-label="Species"><span class="print-only rep-species-print">${esc(st.species || 'not given')}</span><span class="rep-species-status">${esc(st.species && st.assoc && !species ? 'not in CABBAGE' : '')}</span>`],
-      ['Reads', esc([READ_TYPES[ctx.readType], (ctx.inputNames || []).join(', ')].filter(Boolean).join(' · '))],
-      ['Databases', esc(dbs) + (th ? ` · ${esc(describeThresholds(th))}` : '')],
-      ['Breakpoints', `<select id="rep-standard" class="rep-standard" aria-label="Breakpoint standard for the CABBAGE rates">${standardOptions}</select><span class="print-only rep-standard-print">${esc(STANDARDS[st.standard]?.label || st.standard)}</span>`, 'rep-fact-standard', !showStd],
-    ];
-    if (ctx.qc) facts.push(['Read quality', `<span class="qc-${esc(ctx.qc.tone)}">${esc(ctx.qc.text)}</span>`]);
-    if (ctx.host) facts.push(['Human reads', hostFact(ctx.host)]);
-    facts.push(['Genomic context', contextFact(st.context), 'rep-fact-context', !st.context]);
-    facts.push(['Analyzed', esc(analyzedWhen)]);
 
     let bodyHtml = '';
     if (model.amrRan.length) {
@@ -801,15 +763,7 @@ export function mountReport(el, ctx) {
     bodyHtml += virulenceSection();
     bodyHtml += footer(evByGene.size > 0 || evByMut.size > 0);
 
-    el.innerHTML = `
-      <article class="report" aria-labelledby="rep-title">
-        <header class="report-head">
-          <h2 class="report-title" id="rep-title">Results for ${esc(sample)}</h2>
-          ${model.failed.length ? `<p class="rep-alert">${esc(model.failed.join(' and '))} failed. Open the Run log below for details.</p>` : ''}
-          <dl class="report-facts">${facts.map(([k, v, id, hidden]) => `<div${id ? ` id="${id}"` : ''}${hidden ? ' hidden' : ''}><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
-        </header>
-        <div class="report-body">${bodyHtml}</div>
-      </article>`;
+    el.innerHTML = `<article class="report" aria-labelledby="rep-title">${renderReportHeader(d)}<div class="report-body">${bodyHtml}</div></article>`;
   }
 
   // Gene-level summary for the in-window gene detail view (display name,

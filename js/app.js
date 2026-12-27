@@ -235,11 +235,13 @@ function setNerdMode(on) {
 function syncNerdModeUi() {
   const card = document.getElementById('results-card');
   const btn = document.getElementById('btn-nerd-mode');
+  const stateEl = document.getElementById('nerd-state');
   if (card) card.classList.toggle('is-nerd', state.nerdMode);
   if (btn) {
     btn.classList.toggle('is-on', state.nerdMode);
-    btn.setAttribute('aria-pressed', String(state.nerdMode));
+    btn.setAttribute('aria-checked', String(state.nerdMode));
   }
+  if (stateEl) stateEl.textContent = state.nerdMode ? 'On' : 'Off';
 }
 
 function needsIntermediatesStep() {

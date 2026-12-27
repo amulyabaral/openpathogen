@@ -30,7 +30,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="favicon.png">
   <link rel="icon" id="site-favicon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="favicon.png">
-  <link rel="stylesheet" href="css/style.css?v=87">
+  <link rel="stylesheet" href="css/style.css?v=88">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -531,7 +531,17 @@
             <div class="wiz-meta" aria-live="polite">
               <span class="wiz-step-name" id="res-title">Results</span>
             </div>
-            <button class="nerd-toggle" id="btn-nerd-mode" type="button" aria-pressed="false" title="Show full report details, metrics, gene tables, QC cards, and run log">Nerd mode</button>
+            <button class="nerd-switch" id="btn-nerd-mode" type="button" role="switch" aria-checked="false" aria-label="Nerd mode" title="Nerd mode: show full report details, metrics, gene tables, QC cards, and run log">
+              <svg class="nerd-icon" viewBox="0 0 22 12" aria-hidden="true">
+                <rect x="1" y="2.2" width="7.6" height="7.4" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.6"/>
+                <rect x="13.4" y="2.2" width="7.6" height="7.4" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.6"/>
+                <path d="M8.6 5.4c.9-.9 3.9-.9 4.8 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+              </svg>
+              <span class="nerd-track" aria-hidden="true">
+                <span class="nerd-state" id="nerd-state">Off</span>
+                <span class="nerd-thumb"></span>
+              </span>
+            </button>
           </div>
 
           <div class="res-stage" id="res-stage">
@@ -554,7 +564,7 @@
 </div>
 
 <script src="js/vendor/fflate.min.js"></script>
-  <script type="module" src="js/app.js?v=82"></script>
+  <script type="module" src="js/app.js?v=83"></script>
 
 </body>
 </html>
