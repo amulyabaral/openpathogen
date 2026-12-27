@@ -223,7 +223,7 @@ function mountInWindow(container, {
           <div class="gv-title-row"><h2 class="gv-title">${esc(displayName)}</h2>${tags}</div>
           <div class="gv-sub">${esc(dbsLine)}<span class="gv-nerd-only"> · <span class="gv-template">${esc(template)}</span></span></div>
         </div>
-        <div class="gv-stats">${renderStats(row, gene, meanDepth)}</div>
+        <div class="gv-stats">${renderStats(row, gene, meanDepth, extras)}</div>
         ${checkHtml ? `<div class="gv-checks">${checkHtml}</div>` : ''}
         ${renderAnnotation(info, extras)}
         ${cabbageHtml}
@@ -340,7 +340,7 @@ function mountInWindow(container, {
 // or for reads pooled from sister alleles the pooled numbers; and how much
 // of the gene some read reaches. KMA's p-value is not shown: under -e 1.0
 // it is 1.0e-26 for every real hit and says nothing about any of them.
-function renderStats(row, gene, meanDepth) {
+function renderStats(row, gene, meanDepth, extras = null) {
   const items = [];
   const n = gene?.numbers;
   const qid = n ? n.identity : parseFloat(row.Query_Identity);
@@ -350,6 +350,10 @@ function renderStats(row, gene, meanDepth) {
   if (cov != null && !isNaN(cov)) items.push(['Coverage', cov.toFixed(1) + '%', false]);
   const d = n?.depth ?? (row.Depth ? parseFloat(row.Depth) : meanDepth);
   if (d != null && !isNaN(d) && d) items.push(['Depth', d.toFixed(1) + '×', false]);
+  const ab = extras?.abundance;
+  if (ab?.rel != null) items.push(['Rel. abund.', ab.rel < 0.1 ? '<0.1%' : ab.rel.toFixed(1) + '%', false]);
+  if (ab?.fpkm != null) items.push(['FPKM', ab.fpkm >= 10000 ? (ab.fpkm / 1000).toFixed(1) + 'k' : ab.fpkm >= 100 ? Math.round(ab.fpkm).toLocaleString('en-US') : ab.fpkm.toFixed(1), false]);
+  if (ab?.clr != null && !ab.clrSingleton) items.push(['CLR', (ab.clr > 0.004 ? '+' : ab.clr < -0.004 ? '−' : '') + Math.abs(ab.clr).toFixed(2), false]);
   if (row.Template_length) items.push(['Length', row.Template_length.trim() + ' bp', false]);
   if (!isNaN(tid) && !gene?.pooled) items.push(['Template identity', tid.toFixed(1) + '%', true]);
   const ev = gene?.evidence;

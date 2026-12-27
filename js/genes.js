@@ -284,6 +284,12 @@ function mechanismTag(gene, abs, notes) {
   return null;
 }
 
+function cleanMechanism(text) {
+  const s = String(text || '').trim();
+  if (!s || /^mechanism\b|^class [a-d]\b/i.test(s)) return null;
+  return s;
+}
+
 // Everything the report and tables show about one hit:
 //   name     the gene as this database calls it
 //   gene     the name the report uses (a CARD hit takes its ResFinder name)
@@ -295,7 +301,7 @@ export function describeHit(template, db, row) {
   const hit = {
     db, template, name: geneName(template, db), gene: null,
     classes: [], byClass: new Map(), antibiotics: [], spectrumKnown: true,
-    notes: [], tag: null, match: null, vf: null, aro: null, entry: null,
+    mechanism: null, notes: [], tag: null, match: null, vf: null, aro: null, entry: null,
   };
   if (db === 'vfdb_core') {
     hit.vf = parseVfdbTemplate(template);
@@ -322,6 +328,7 @@ export function describeHit(template, db, row) {
     const abs = String(entry.phenotype || '').split(',').map(s => s.trim()).filter(Boolean);
     if (abs.some(a => /^unknown\b/i.test(a))) hit.spectrumKnown = false;
     hit.antibiotics = abs.filter(a => !/^unknown\b/i.test(a));
+    hit.mechanism = cleanMechanism(entry.mechanism);
     hit.notes = caveats(entry.notes);
     hit.tag = mechanismTag(hit.gene, hit.antibiotics, entry.notes);
   } else if (MEC.test(hit.gene)) {

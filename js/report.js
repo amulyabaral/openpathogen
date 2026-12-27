@@ -30,6 +30,7 @@ import { loadAssociations, getManifest, linkedEvidence, pointEvidence, resolveSp
 import { antibioticClasses } from './antibiotic-classes.js';
 import { describeThresholds, normaliseThresholds, num } from './thresholds.js';
 import { classifyResult, partialPhrase } from './hits.js';
+import { mapstatOf } from './evidence.js';
 import { pointfinderSpecies, mutationLabel, listedAt, POINTFINDER_COVERS, POINT_CALL } from './pointfinder.js';
 import { lookupGeneContext, describeGeneContext, ARGJACENT_VERSION } from './argjacent.js';
 
@@ -87,15 +88,24 @@ function buildModel(results, thresholds) {
     }
     if (AMR_DBS.has(r.database)) m.amrRan.push(label); else m.vfRan = true;
     if (!r.resTable) return;
+    const ms = mapstatOf(r);
     const sorted = classifyResult(r, thresholds);
     for (const h of [...sorted.called, ...sorted.partial]) {
       const row = h.row;
       const hit = describeHit(row.Template, r.database, row);
+      const members = h.members?.length ? h.members.map(x => x.template) : [row.Template];
+      let frags = 0;
+      for (const t of members) {
+        const mr = ms.rows.get(String(t).trim());
+        if (mr) frags += Number(mr.fragmentCountAln ?? mr.fragmentCount) || 0;
+      }
+      const len = num(row.Template_length) || h.evidence?.n || 0;
+      const fpkm = (ms.totalFragments > 0 && len > 0) ? (frags * 1e9) / (len * ms.totalFragments) : null;
       Object.assign(hit, {
         section, dbLabel: label, status: h.status, by: h.by, check: h.check, warning: h.warning,
         warnings: h.warnings || [], evidenceNotes: h.notes || [], call: h,
         identity: h.numbers.identity, templateIdentity: num(row.Template_Identity),
-        coverage: h.numbers.coverage, depth: h.numbers.depth,
+        coverage: h.numbers.coverage, depth: h.numbers.depth, fpkm,
       });
       if (h.status === 'partial') { m.partial.push(hit); continue; }
       if (r.database === 'vfdb_core') m.vf.push(hit);
@@ -117,7 +127,7 @@ function buildModel(results, thresholds) {
     const a = e.hits.find(h => h.entry) || e.hits[0];
     Object.assign(e, {
       classes: a.classes, byClass: a.byClass, antibiotics: a.antibiotics,
-      spectrumKnown: a.spectrumKnown, notes: a.notes, tag: a.tag,
+      spectrumKnown: a.spectrumKnown, mechanism: a.mechanism || null, notes: a.notes, tag: a.tag,
     });
     e.best = e.hits.slice().sort((x, y) => (y.identity ?? 0) - (x.identity ?? 0) || (y.coverage ?? 0) - (x.coverage ?? 0))[0];
     // Every hit's warnings, not only the best one's: with two databases,
@@ -273,6 +283,116 @@ const fmtPartial = (h) => {
 
 const ROW_CHEV = '<svg class="simple-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
+const AB_METRICS = [
+  { key: 'depth', label: 'Depth', col: 'Depth', tip: 'Sequencing depth (×): aligned bases divided by gene length' },
+  { key: 'rel', label: 'Rel. %', col: 'Rel. %', tip: 'Gene-length-adjusted relative abundance (% of detected genes, TPM-equivalent)' },
+  { key: 'fpkm', label: 'FPKM', col: 'FPKM', tip: 'Fragments per kilobase per million input fragments (normalized for gene length and sequencing depth)' },
+  { key: 'clr', label: 'CLR', col: 'CLR', tip: 'Centered log-ratio: ln(depth / geometric mean of detected genes). Depth-invariant for metagenomes.' },
+];
+
+// Gene-length-adjusted abundance metrics for one set of detected genes.
+// KMA Depth (= bpTotal / Template_length) is already normalized for gene length,
+// so Depth_i / sum(Depth) is the exact TPM-equivalent compositional share and
+// ln(Depth_i) - mean(ln(Depth)) is the scale-invariant centered log-ratio (CLR).
+function computeAbundance(items, getHit) {
+  const byItem = new Map();
+  let sumDepth = 0, posCount = 0, sumLog = 0, maxDepth = 0, maxFpkm = 0, hasFpkm = false;
+  const raw = items.map((item) => {
+    const h = getHit(item);
+    const depth = (h?.depth != null && h.depth > 0) ? h.depth : null;
+    const fpkm = (h?.fpkm != null && Number.isFinite(h.fpkm)) ? h.fpkm : null;
+    if (depth != null) {
+      sumDepth += depth;
+      posCount++;
+      sumLog += Math.log(depth);
+      if (depth > maxDepth) maxDepth = depth;
+    }
+    if (fpkm != null) {
+      hasFpkm = true;
+      if (fpkm > maxFpkm) maxFpkm = fpkm;
+    }
+    return { item, depth, fpkm };
+  });
+  const meanLog = posCount >= 2 ? sumLog / posCount : null;
+  let maxAbsClr = 1;
+  for (const r of raw) {
+    const rel = (sumDepth > 0 && r.depth != null) ? (100 * r.depth / sumDepth) : null;
+    const clr = (meanLog != null && r.depth != null) ? (Math.log(r.depth) - meanLog)
+      : (posCount === 1 && r.depth != null ? 0 : null);
+    if (clr != null && Math.abs(clr) > maxAbsClr) maxAbsClr = Math.abs(clr);
+    byItem.set(r.item, { depth: r.depth, rel, fpkm: r.fpkm, clr, clrSingleton: posCount === 1, nGenes: posCount });
+  }
+  return { byItem, hasFpkm, maxDepth, maxFpkm, maxAbsClr, count: posCount };
+}
+
+const fmtDepth = (d) => (d < 10 ? d.toFixed(1) : fmtN(Math.round(d))) + '×';
+const fmtRel = (r) => (r < 0.1 ? '<0.1%' : r >= 99.95 ? '100%' : r.toFixed(1) + '%');
+const fmtFpkm = (f) => (f >= 10000 ? (f / 1000).toFixed(1) + 'k' : f >= 100 ? fmtN(Math.round(f)) : f.toFixed(1));
+const fmtClr = (c) => (c > 0.004 ? '+' : c < -0.004 ? '−' : '') + Math.abs(c).toFixed(2);
+
+function abTooltip(ab) {
+  if (!ab) return '';
+  const bits = [];
+  if (ab.depth != null) bits.push(`${fmtDepth(ab.depth)} depth`);
+  if (ab.rel != null) bits.push(`${fmtRel(ab.rel)} rel. abundance`);
+  if (ab.fpkm != null) bits.push(`${fmtFpkm(ab.fpkm)} FPKM`);
+  if (ab.clr != null) bits.push(`CLR ${fmtClr(ab.clr)}${ab.clrSingleton ? ' (1 gene only)' : ''}`);
+  return bits.join(' · ');
+}
+
+function renderAbundanceCell(ab, scale, metric) {
+  if (!ab) return '<span class="simple-ab"><span class="ab-val muted">—</span></span>';
+  const tip = abTooltip(ab);
+  let val = '—', unit = '', bar = '';
+  if (metric === 'clr') {
+    if (ab.clr != null) {
+      val = fmtClr(ab.clr);
+      unit = ' CLR';
+      const w = ab.clrSingleton ? 0 : Math.min(50, Math.round(50 * Math.abs(ab.clr) / scale.maxAbsClr));
+      const fill = w > 0
+        ? (ab.clr >= 0 ? `<i class="is-pos" style="left:50%;width:${Math.max(3, w)}%"></i>` : `<i class="is-neg" style="right:50%;width:${Math.max(3, w)}%"></i>`)
+        : '';
+      bar = `<span class="ab-bar is-clr">${fill}</span>`;
+    }
+  } else if (metric === 'rel') {
+    if (ab.rel != null) {
+      val = fmtRel(ab.rel);
+      bar = `<span class="ab-bar"><i style="width:${Math.max(4, Math.min(100, Math.round(ab.rel)))}%"></i></span>`;
+    }
+  } else if (metric === 'fpkm') {
+    if (ab.fpkm != null) {
+      val = fmtFpkm(ab.fpkm);
+      unit = ' FPKM';
+      const w = scale.maxFpkm > 0 ? Math.max(4, Math.round(100 * ab.fpkm / scale.maxFpkm)) : 0;
+      bar = `<span class="ab-bar"><i style="width:${w}%"></i></span>`;
+    }
+  } else if (ab.depth != null) {
+    val = fmtDepth(ab.depth);
+    const w = scale.maxDepth > 0 ? Math.max(4, Math.round(100 * ab.depth / scale.maxDepth)) : 0;
+    bar = `<span class="ab-bar"><i style="width:${w}%"></i></span>`;
+  }
+  return `<span class="simple-ab" title="${esc(tip)}">${bar}<span class="ab-val">${esc(val)}${unit ? `<span class="ab-unit">${esc(unit)}</span>` : ''}</span></span>`;
+}
+
+function renderCovCell(hit, hasWarn = false) {
+  const cov = hit?.coverage;
+  const id = hit?.identity;
+  if (cov == null) return '<span class="simple-cov"><span class="cov-val">—</span></span>';
+  const pctNum = Math.max(0, Math.min(100, Math.round(cov)));
+  const warn = hasWarn || cov < 95;
+  const tip = `${cov.toFixed(1)}% coverage` + (id != null ? ` · ${id.toFixed(1)}% identity` : '');
+  return `<span class="simple-cov${warn ? ' is-warn' : ''}" title="${esc(tip)}">`
+    + `<span class="cov-val">${pctNum}%<span class="cov-unit"> cov</span></span>`
+    + `<span class="cov-bar"><i style="width:${Math.max(2, pctNum)}%"></i></span></span>`;
+}
+
+function renderMetricToggle(activeMetric, hasFpkm) {
+  const opts = AB_METRICS.filter(m => m.key !== 'fpkm' || hasFpkm);
+  return `<div class="ab-seg" role="group" aria-label="Abundance metric">`
+    + opts.map(m => `<button class="ab-seg-btn${m.key === activeMetric ? ' active' : ''}" type="button" data-metric="${m.key}" aria-pressed="${m.key === activeMetric}" title="${esc(m.tip)}">${esc(m.label)}</button>`).join('')
+    + `</div>`;
+}
+
 export function mountReport(el, ctx) {
   // ctx: { results, readType, inputNames, sampleName, thresholds,
   //        qc: {tone, text} | null, host: {stats, error} | null (human read
@@ -289,9 +409,16 @@ export function mountReport(el, ctx) {
     loading: true,
     context: ctx.context || null,
     nerd: !!ctx.nerdMode,
+    metric: 'depth',
   };
 
   el.addEventListener('click', (e) => {
+    const mBtn = e.target.closest('.ab-seg-btn');
+    if (mBtn && mBtn.dataset.metric && mBtn.dataset.metric !== st.metric) {
+      st.metric = mBtn.dataset.metric;
+      render();
+      return;
+    }
     const b = e.target.closest('.gene-btn');
     if (b) ctx.openHit?.(Number(b.dataset.sec), b.dataset.template);
   });
@@ -344,7 +471,9 @@ export function mountReport(el, ctx) {
         if (ev && ev.rows.length) evByMut.set(m, ev);
       }
     }
-    return { species, intrinsic, acquired, groups, evByGene, evByMut, pointEv };
+    const amrAb = computeAbundance(acquired, e => e.best);
+    const vfAb = computeAbundance(model.vfRan ? model.vf : [], h => h);
+    return { species, intrinsic, acquired, groups, evByGene, evByMut, pointEv, amrAb, vfAb };
   }
 
   function bindInteractiveControls() {
@@ -404,10 +533,14 @@ export function mountReport(el, ctx) {
   }
 
   function renderSimple(d) {
-    const { species, intrinsic, acquired, groups, pointEv } = d;
+    const { species, intrinsic, acquired, groups, pointEv, amrAb, vfAb } = d;
     const foundMuts = pointEv?.found || [];
     const mutEntries = groupPointFound(foundMuts);
     const vfHits = model.vfRan ? model.vf : [];
+    const hasFpkm = amrAb.hasFpkm || vfAb.hasFpkm;
+    const metric = (st.metric === 'fpkm' && !hasFpkm) ? 'depth' : st.metric;
+    const metricMeta = AB_METRICS.find(m => m.key === metric) || AB_METRICS[0];
+    let toggleShown = false;
 
     // Concise summary headline
     const counts = [];
@@ -465,13 +598,19 @@ export function mountReport(el, ctx) {
     const hasPrimary = acquired.length > 0 || mutEntries.length > 0 || vfHits.length > 0;
 
     if (acquired.length) {
-      html += '<section class="simple-sec"><h3 class="simple-sec-title">Resistance genes</h3>';
-      for (const grp of groups) {
-        html += `<div class="simple-group"><div class="simple-group-name">${esc(grp.g.label)}</div><div class="simple-list">`;
+      const toggle = !toggleShown ? (toggleShown = true, renderMetricToggle(metric, hasFpkm)) : '';
+      const clrHint = metric === 'clr' && amrAb.count < 2 ? '<p class="simple-metric-note">CLR compares abundance against the geometric mean and requires at least 2 detected genes.</p>' : '';
+      html += `<section class="simple-sec"><div class="simple-sec-head"><h3 class="simple-sec-title">Resistance genes</h3>${toggle}</div>${clrHint}`;
+      groups.forEach((grp, gi) => {
+        const colHeads = gi === 0
+          ? `<span class="simple-col-heads"><span class="col-ab">${esc(metricMeta.col)}</span><span class="col-cov">Cov</span><span class="col-chev" aria-hidden="true"></span></span>`
+          : '';
+        html += `<div class="simple-group"><div class="simple-group-head"><span class="simple-group-name">${esc(grp.g.label)}</span>${colHeads}</div><div class="simple-list">`;
         for (const item of grp.items) {
           const e = item.e;
           const drugs = antibioticPhrase(grp.g.key, item.abs);
           const drugTxt = drugs ? cap1(drugs) : 'Antibiotics not listed';
+          const mechTxt = e.mechanism ? `<span class="simple-mech">${esc(e.mechanism)}</span> · ` : '';
           const gCtx = lookupGeneContext(st.context, e.best.db, e.best.template);
           const ctxSummary = gCtx ? describeGeneContext(gCtx, st.context?.idToMeta) : null;
           const ctxBadge = ctxSummary?.classification?.badge && ctxSummary.classification.badge !== 'unclassified'
@@ -482,23 +621,31 @@ export function mountReport(el, ctx) {
             ctxBadge,
             e.warnings.length ? '<span class="rep-tag rep-tag-warn">check alignment</span>' : '',
           ].filter(Boolean).join('');
+          const abCell = renderAbundanceCell(amrAb.byItem.get(e), amrAb, metric);
+          const covCell = renderCovCell(e.best, e.warnings.length > 0);
           html += `<button type="button" class="simple-row gene-btn" data-sec="${e.best.section}" data-template="${esc(e.best.template)}">`
             + `<span class="simple-row-main"><span class="simple-row-top"><span class="simple-gene">${esc(e.gene)}</span>${tags}</span>`
-            + `<span class="simple-sub">${esc(drugTxt)}</span></span>${ROW_CHEV}</button>`;
+            + `<span class="simple-sub">${mechTxt}${esc(drugTxt)}</span></span>`
+            + `<span class="simple-metrics">${abCell}${covCell}</span>${ROW_CHEV}</button>`;
         }
         html += '</div></div>';
-      }
+      });
       html += '</section>';
     }
 
     if (mutEntries.length) {
-      html += '<section class="simple-sec"><h3 class="simple-sec-title">Point mutations</h3><div class="simple-list">';
+      html += '<section class="simple-sec"><div class="simple-sec-head"><h3 class="simple-sec-title">Point mutations</h3></div><div class="simple-list">';
       for (const e of mutEntries) {
         const m = e[0];
         const label = e.length > 1 ? `${m.gene} (${e.length} mutations)` : mutationLabel(m);
+        const depthStr = e.length > 1
+          ? `${fmtN(Math.min(...e.map(x => x.depth)))}–${fmtN(Math.max(...e.map(x => x.depth)))}×`
+          : `${fmtN(m.depth)}×`;
+        const shareTag = m.share != null && m.share < 0.95 ? `<span class="rep-tag rep-tag-muted">${Math.round(100 * m.share)}% reads</span>` : '';
         html += `<button type="button" class="simple-row gene-btn" data-sec="${model.point.section}" data-template="${esc(m.template)}">`
-          + `<span class="simple-row-main"><span class="simple-row-top"><span class="simple-gene">${esc(label)}</span></span>`
-          + `<span class="simple-sub">${esc(mutationDrugs(m))}</span></span>${ROW_CHEV}</button>`;
+          + `<span class="simple-row-main"><span class="simple-row-top"><span class="simple-gene">${esc(label)}</span>${shareTag}</span>`
+          + `<span class="simple-sub"><span class="simple-mech">Chromosomal mutation</span> · ${esc(mutationDrugs(m))}</span></span>`
+          + `<span class="simple-metrics simple-metrics-point"><span class="ab-val" title="Read depth at mutation">${esc(depthStr)}</span></span>${ROW_CHEV}</button>`;
       }
       html += '</div></section>';
     }
@@ -512,15 +659,25 @@ export function mountReport(el, ctx) {
       }
       const rank = (c) => { const i = VF_ORDER.indexOf(c); return i < 0 ? VF_ORDER.length : i; };
       const ordered = [...cats.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]));
-      html += '<section class="simple-sec"><h3 class="simple-sec-title">Virulence factors</h3>';
-      for (const [cat, hits] of ordered) {
-        html += `<div class="simple-group"><div class="simple-group-name">${esc(cat)}</div><div class="simple-vf-grid">`;
+      const toggle = !toggleShown ? (toggleShown = true, renderMetricToggle(metric, hasFpkm)) : '';
+      html += `<section class="simple-sec"><div class="simple-sec-head"><h3 class="simple-sec-title">Virulence factors</h3>${toggle}</div>`;
+      ordered.forEach(([cat, hits], ci) => {
+        const colHeads = ci === 0
+          ? `<span class="simple-col-heads"><span class="col-ab">${esc(metricMeta.col)}</span><span class="col-cov">Cov</span><span class="col-chev" aria-hidden="true"></span></span>`
+          : '';
+        html += `<div class="simple-group"><div class="simple-group-head"><span class="simple-group-name">${esc(cat)}</span>${colHeads}</div><div class="simple-list">`;
         for (const h of hits) {
-          const factor = h.vf?.factor && h.vf.factor !== h.name ? `<span class="simple-vf-factor">${esc(h.vf.factor)}</span>` : '';
-          html += `<button type="button" class="simple-vf-btn gene-btn" data-sec="${h.section}" data-template="${esc(h.template)}"><span>${esc(h.name)}</span>${factor}</button>`;
+          const factor = h.vf?.factor && h.vf.factor !== h.name ? `<span class="simple-mech">${esc(h.vf.factor)}</span>` : '';
+          const prod = h.vf?.product ? (factor ? ` · ${esc(h.vf.product)}` : esc(h.vf.product)) : '';
+          const abCell = renderAbundanceCell(vfAb.byItem.get(h), vfAb, metric);
+          const covCell = renderCovCell(h, (h.warnings || []).length > 0);
+          html += `<button type="button" class="simple-row gene-btn" data-sec="${h.section}" data-template="${esc(h.template)}">`
+            + `<span class="simple-row-main"><span class="simple-row-top"><span class="simple-gene">${esc(h.name)}</span></span>`
+            + `${(factor || prod) ? `<span class="simple-sub">${factor}${prod}</span>` : ''}</span>`
+            + `<span class="simple-metrics">${abCell}${covCell}</span>${ROW_CHEV}</button>`;
         }
         html += '</div></div>';
-      }
+      });
       html += '</section>';
     }
 
@@ -540,9 +697,12 @@ export function mountReport(el, ctx) {
       for (const e of entries) {
         const groupsOf = [...new Set(e.classes.map(t => classGroup(t).key))];
         const drugs = groupsOf.map(key => antibioticPhrase(key, e.antibiotics)).filter(Boolean).join('; ');
+        const mechTxt = e.mechanism ? `<span class="simple-mech">${esc(e.mechanism)}</span> · ` : '';
+        const dTxt = e.best.depth != null ? fmtDepth(e.best.depth) : '—';
         html += `<button type="button" class="simple-row gene-btn" data-sec="${e.best.section}" data-template="${esc(e.best.template)}">`
           + `<span class="simple-row-main"><span class="simple-row-top"><span class="simple-gene">${esc(e.gene)}</span><span class="rep-tag rep-tag-muted">intrinsic</span></span>`
-          + `<span class="simple-sub">${esc(drugs ? cap1(drugs) : 'Antibiotics not listed')}</span></span>${ROW_CHEV}</button>`;
+          + `<span class="simple-sub">${mechTxt}${esc(drugs ? cap1(drugs) : 'Antibiotics not listed')}</span></span>`
+          + `<span class="simple-metrics"><span class="simple-ab"><span class="ab-val">${esc(dTxt)}</span></span>${renderCovCell(e.best)}</span>${ROW_CHEV}</button>`;
       }
       html += '</div></details>';
     }
@@ -552,12 +712,16 @@ export function mountReport(el, ctx) {
       const tag = (h) => (h.by === 'stop' ? 'stop codon' : h.by === 'frameshift' ? 'frameshift' : 'partial');
       html += `<details class="simple-fold"${openSecondary}><summary><span class="ev-name">Partial genes (${hits.length})</span><span class="ev-meta">incomplete or truncated</span></summary><div class="simple-list">`;
       for (const h of hits.slice(0, 15)) {
-        const sub = h.coverage != null && h.identity != null
-          ? `${h.coverage.toFixed(0)}% coverage · ${h.identity.toFixed(1)}% identity`
-          : fmtPartial(h);
+        const mechTxt = h.mechanism ? `<span class="simple-mech">${esc(h.mechanism)}</span> · ` : '';
+        const clsTxt = h.classes.length ? `${classGroup(h.classes[0]).label}` : '';
+        const sub = clsTxt
+          ? `${mechTxt}${esc(clsTxt)}`
+          : esc(h.coverage != null && h.identity != null ? `${h.identity.toFixed(1)}% identity` : fmtPartial(h));
+        const dTxt = h.depth != null ? fmtDepth(h.depth) : '—';
         html += `<button type="button" class="simple-row gene-btn" data-sec="${h.section}" data-template="${esc(h.template)}">`
           + `<span class="simple-row-main"><span class="simple-row-top"><span class="simple-gene">${esc(h.name)}</span><span class="rep-tag rep-tag-muted">${tag(h)}</span></span>`
-          + `<span class="simple-sub">${esc(sub)}</span></span>${ROW_CHEV}</button>`;
+          + `<span class="simple-sub">${sub}</span></span>`
+          + `<span class="simple-metrics"><span class="simple-ab"><span class="ab-val">${esc(dTxt)}</span></span>${renderCovCell(h, true)}</span>${ROW_CHEV}</button>`;
       }
       html += '</div></details>';
     }
@@ -698,6 +862,7 @@ export function mountReport(el, ctx) {
         drugGroups,
         cabbageHtml,
         ctxSummary,
+        abundance: d.amrAb.byItem.get(e) || (e.best.fpkm != null ? { depth: e.best.depth, fpkm: e.best.fpkm, rel: null, clr: null } : null),
         mergedDbs: [...new Set(e.hits.map(h => h.dbLabel))],
       };
     }
@@ -708,10 +873,15 @@ export function mountReport(el, ctx) {
         displayName: partialHit.name,
         tag: partialHit.by === 'stop' ? 'stop codon' : partialHit.by === 'frameshift' ? 'frameshift' : 'partial',
         partialSummary: fmtPartial(partialHit),
+        abundance: partialHit.fpkm != null ? { depth: partialHit.depth, fpkm: partialHit.fpkm, rel: null, clr: null } : null,
       };
     }
     const otherHit = [...model.vf, ...model.otherCard].find(h => h.section === section && h.template === template);
-    return { kind: 'hit', displayName: otherHit?.name || template };
+    return {
+      kind: 'hit',
+      displayName: otherHit?.name || template,
+      abundance: (otherHit && d.vfAb.byItem.get(otherHit)) || (otherHit?.fpkm != null ? { depth: otherHit.depth, fpkm: otherHit.fpkm, rel: null, clr: null } : null),
+    };
   }
 
   // Whether resistance from the chromosome was checked, for the classes

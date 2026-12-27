@@ -140,35 +140,50 @@ export function parseMatrixBlock(body) {
 }
 
 function parseMapstat(text) {
-  const out = new Map();
-  if (!text) return out;
+  const rows = new Map();
+  let totalFragments = 0;
+  if (!text) return { totalFragments, rows };
   let cols = null;
   for (const line of text.split('\n')) {
     if (!line) continue;
+    if (line.startsWith('## fragmentCount\t')) {
+      const n = Number(line.slice(17).trim());
+      if (Number.isFinite(n) && n > 0) totalFragments = n;
+      continue;
+    }
     if (line.startsWith('# refSequence')) { cols = line.slice(2).split('\t'); continue; }
     if (line[0] === '#' || !cols) continue;
     const p = line.split('\t');
     const row = {};
     cols.forEach((c, i) => { row[c] = p[i]; });
-    out.set(String(p[0]).trim(), row);
+    rows.set(String(p[0]).trim(), row);
   }
-  return out;
+  return { totalFragments, rows };
 }
 
 // Per result: the matrix index, parsed blocks, .mapstat rows and the read
 // type, built on first use.
 function sourceOf(result) {
   if (result._evidence) return result._evidence;
-  const src = { mat: null, matIndex: null, blocks: new Map(), mapstat: new Map(), aln: null, cache: new Map() };
+  const src = { mat: null, matIndex: null, blocks: new Map(), mapstat: new Map(), totalFragments: 0, aln: null, cache: new Map() };
   try {
     const text = fileText(result, '.mat.gz');
     if (text) { src.mat = text; src.matIndex = indexBlocks(text); }
   } catch (_) { /* no matrix: evidence is unavailable */ }
-  try { src.mapstat = parseMapstat(fileText(result, '.mapstat')); } catch (_) {}
+  try {
+    const ms = parseMapstat(fileText(result, '.mapstat'));
+    src.mapstat = ms.rows;
+    src.totalFragments = ms.totalFragments;
+  } catch (_) {}
   try { src.aln = alnBlocksOf(result); } catch (_) { src.aln = new Map(); }
   src.nanopore = /(^|\s)-ont(\s|$)|-bcNano/.test(result.command || '');
   result._evidence = src;
   return src;
+}
+
+export function mapstatOf(result) {
+  const src = sourceOf(result);
+  return { totalFragments: src.totalFragments, rows: src.mapstat };
 }
 
 export function matrixOf(result, template) {
