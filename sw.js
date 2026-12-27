@@ -20,7 +20,7 @@
  * Content-Security-Policy.
  */
 
-const VERSION = '2026-12-27l';
+const VERSION = '2026-12-27m';
 const CACHE = 'openpathogen-' + VERSION;
 const REPORTS = 'openpathogen-reports';
 

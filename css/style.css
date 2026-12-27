@@ -133,8 +133,6 @@ code{font-size:var(--fs-sm);border:1px solid var(--rule);border-radius:var(--r);
 .wiz-arrow{display:block;width:14px;height:14px;flex-shrink:0}
 .wiz-meta{display:flex;align-items:center;justify-content:center;min-width:0;text-align:center;font-size:var(--fs-sm)}
 .wiz-step-name{font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wiz-prog{position:absolute;left:0;right:0;bottom:-1px;height:2px;background:transparent;pointer-events:none}
-.wiz-prog > i{display:block;height:100%;width:12.5%;background:var(--ink);transition:width .25s cubic-bezier(.4,0,.2,1)}
 
 .wiz-body{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column}
 .wiz-step{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden}
@@ -142,7 +140,7 @@ code{font-size:var(--fs-sm);border:1px solid var(--rule);border-radius:var(--r);
 .wiz-step.wiz-in-back{animation:wiz-in-back .22s ease}
 @keyframes wiz-in-fwd{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:none}}
 @keyframes wiz-in-back{from{opacity:0;transform:translateX(-14px)}to{opacity:1;transform:none}}
-@media (prefers-reduced-motion:reduce){.wiz-step.wiz-in-fwd,.wiz-step.wiz-in-back{animation:none}.wiz-prog > i{transition:none}}
+@media (prefers-reduced-motion:reduce){.wiz-step.wiz-in-fwd,.wiz-step.wiz-in-back{animation:none}}
 
 .wiz-step-main{display:flex;flex-direction:column;flex:1;min-height:0;overflow-y:auto;padding:0 26px}
 .wiz-step-main::before,.wiz-step-main::after{content:'';flex:0 0 16px}
