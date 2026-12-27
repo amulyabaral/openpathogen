@@ -11,7 +11,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="favicon.png">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="favicon.png">
-  <link rel="stylesheet" href="css/style.css?v=81">
+  <link rel="stylesheet" href="css/style.css?v=82">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="openpathogen">
   <meta property="og:title" content="About openpathogen: how in-browser AMR detection works">
@@ -79,11 +79,11 @@
       <p>Your files will always stay in your own computer. A website still has to make a few network requests though. Here is the full list so you can check it against the source code or your browser's network tab.</p>
       <dl class="defs">
         <dt>Your sequencing files (FASTQ)</dt>
-        <dd>Your FASTQ files are never uploaded anywhere. Local files stream directly from your disk into WebAssembly. Any temporary files in browser storage (OPFS) from trimming, host removal, or context walks are deleted as soon as the run finishes. If you tick <strong>Keep intermediate FASTQ files for download</strong>, they stay until you clear the reads, start another run, or close the tab. There are no cookies and no accounts.</dd>
+        <dd>Your FASTQ files are never uploaded anywhere. Local files stream directly from your disk into WebAssembly. Any temporary files in browser storage (OPFS) from trimming, host removal, or context walks are deleted as soon as the run finishes. If you choose <strong>Yes</strong> at the intermediate FASTQ files step, they stay until you clear the reads, start another run, or close the tab. There are no cookies and no accounts.</dd>
         <dt>Page views (Cloudflare, the host)</dt>
         <dd>The site is hosted on Cloudflare, which sees page requests and your IP address like any web host. Cloudflare may add scripts under <code>/cdn-cgi/</code> for bot protection and its Web Analytics beacon from <code>cloudflareinsights.com</code> when enabled. Neither uses cookies or cross-site tracking, and there is no other analytics or tracking code in the app. The site also sends a Content-Security-Policy header that limits outgoing connections to this site, Zenodo, EMBL-EBI, and the Cloudflare beacon. You can inspect that header in your browser or check <code>_headers</code> in the repo.</dd>
         <dt>Databases, CABBAGE data, and tools (this site or Zenodo)</dt>
-        <dd>The WebAssembly tools come with the page. ResFinder, CARD, VFDB, and the CABBAGE data only download once from this site or <a href="https://zenodo.org/records/22102687" target="_blank" rel="noopener">Zenodo</a> and stay cached locally. PointFinder files (under 1 MB) download from this site the first time you pick a supported species. Deacon's human index (239 MB) downloads the first time you tick <strong>Remove human reads</strong>. Every downloaded file is checked against a pinned SHA-256 hash before use, and any file that doesn't match is rejected. After your first visit, a service worker caches the page and tools so openpathogen can also work offline with any databases you've already downloaded.</dd>
+        <dd>The WebAssembly tools come with the page. ResFinder, CARD, VFDB, and the CABBAGE data only download once from this site or <a href="https://zenodo.org/records/22102687" target="_blank" rel="noopener">Zenodo</a> and stay cached locally. PointFinder files (under 1 MB) download from this site the first time you pick a supported species. Deacon's human index (239 MB) downloads the first time you choose <strong>Yes</strong> for human read removal. Every downloaded file is checked against a pinned SHA-256 hash before use, and any file that doesn't match is rejected. After your first visit, a service worker caches the page and tools so openpathogen can also work offline with any databases you've already downloaded.</dd>
         <dt>Fetching a public run (only when you request one)</dt>
         <dd>If you fetch a run by accession or load the example, the accession number and your IP address are sent to EMBL-EBI (ENA), so ENA will know which public run you requested. Downloaded reads stay cached in your browser just like the databases.</dd>
       </dl>
@@ -94,8 +94,8 @@
       <h2>Getting started</h2>
       <ol class="steps">
         <li>Add your reads (<code>.fastq</code> or <code>.fastq.gz</code>) by dropping them on the page or using the file picker. Multi-GB isolates and large metagenomes stream straight from disk rather than loading into memory. For paired-end reads, select both files together so openpathogen can pair R1 and R2 from the filenames. The read type is detected automatically (paired-end for two files, or Nanopore vs. single-end from read length). You can switch it manually if needed. To try the app quickly, click <strong>Try an example (MRSA)</strong> to load <em>S. aureus</em> USA300_TCH1516 (<a href="https://www.ebi.ac.uk/ena/browser/view/SRR10341524" target="_blank" rel="noopener">SRR10341524</a>, 48 MB). You can also use <strong>Fetch reads</strong> with any SRA/ENA accession (SRR, ERR, or DRR, up to 1 GB per file). Public runs fill in species and read type from ENA and skip any third unpaired file.</li>
-        <li>Choose the databases you want to screen against. ResFinder and PointFinder are ticked by default. You can run any mix of ResFinder, CARD, and VFDB together. Turn on fastp if you want adapter trimming and quality filtering. You can open its settings to adjust the defaults. Tick <strong>Remove human reads</strong> for samples containing human DNA such as swabs or clinical metagenomes. By default, trimmed and host-depleted FASTQs pass uncompressed between steps and are discarded after alignment so runs finish faster. Tick <strong>Keep intermediate FASTQ files for download</strong> if you want to save them as <code>.fastq.gz</code>.</li>
-        <li>Enter the species if you know it. This step is optional. It lets openpathogen run PointFinder (for supported species) and show CABBAGE resistance rates. You can also enter or change the species later on the results page to look up CABBAGE rates.</li>
+        <li>Step through the pipeline options in order (or press <strong>Next</strong> at the top of the card to accept defaults): fastp quality control, human read removal with Deacon, whether to keep intermediate <code>.fastq.gz</code> files (if either filtering step is on), databases (ResFinder and PointFinder by default, plus optional CARD and VFDB), optional species (for PointFinder and CABBAGE rates), identity and coverage cutoffs, and ARGjacent genomic context on paired-end runs.</li>
+        <li>You can also enter or change the species later on the results page to look up CABBAGE rates.</li>
         <li>Click <strong>Run</strong>. You can follow progress in the Logs panel below. The panel also prints the exact KMA, fastp, and Deacon commands.</li>
       </ol>
     </section>
@@ -119,8 +119,8 @@
       <h2>Human read removal</h2>
       <p>Swabs, tissue, and other clinical samples often contain human DNA.</p>
       <ul class="tips">
-        <li>If you tick <strong>Remove human reads</strong>, <a href="https://github.com/bede/deacon" target="_blank" rel="noopener">Deacon</a> filters out human pangenome reads locally before database screening (right after fastp if that is enabled).</li>
-        <li>The report shows how many reads were removed. If you also tick <strong>Keep intermediate FASTQ files for download</strong> in Settings, you can download the filtered <code>.fastq.gz</code> files from the <strong>Human reads</strong> card.</li>
+        <li>If you choose <strong>Yes</strong> at the human reads step, <a href="https://github.com/bede/deacon" target="_blank" rel="noopener">Deacon</a> filters out human pangenome reads locally before database screening (right after fastp if that is enabled).</li>
+        <li>The report shows how many reads were removed. If you also choose <strong>Yes</strong> at the intermediate FASTQ files step, you can download the filtered <code>.fastq.gz</code> files from the <strong>Human reads</strong> card.</li>
         <li>Deacon checks minimizers from each read against its compact panhuman-1 index (k=31, w=61, 239 MB, downloaded once). That index combines the first Human Pangenome Reference Consortium release, CHM13, and GRCh38 with bacterial and viral sequences removed.</li>
         <li>A read is filtered out when at least 2 minimizers (and at least 1% of its minimizers) match the index. For paired-end data, both mates are checked and removed together.</li>
         <li>In our tests, the browser build matched command-line Deacon exactly: 98.5% removed from a human genome run, 14.7% from a vaginal swab metagenome, and 26 of 515,164 reads from the MRSA example isolate (details in <a href="https://github.com/amulyabaral/openpathogen/blob/main/deacon/WASM_BUILD.md" target="_blank" rel="noopener">deacon/WASM_BUILD.md</a>).</li>

@@ -42,11 +42,12 @@ const state = {
   loadingReads: false, // a public run or the example is downloading
   species: '',        // the species box; filled in for the example and ENA runs
   speciesAuto: false, // true while that text came from run metadata, not the user
+  runFastp: false,    // quality control with fastp before alignment (default: off)
   selectedDbs: new Set(['resfinder', 'pointfinder']),
   dbCached: new Set(), // indexes already in the IndexedDB cache
-  removeHost: false,   // remove human reads (Deacon) before the databases
+  removeHost: false,   // remove human reads (Deacon) before the databases (default: off)
   hostCached: false,   // the human index is in the IndexedDB cache
-  runContext: true,    // reconstruct certified flanking DNA + GFA with ARGjacent (paired-end)
+  runContext: true,    // reconstruct certified flanking DNA + GFA with ARGjacent (paired-end, default: on)
   flankCached: false,  // the 3-layer flank annotation DB is in the IndexedDB cache
   keepIntermediates: false, // compress & retain fastp/Deacon .fastq.gz for download (off by default for speed)
 };
@@ -104,6 +105,8 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
+  initHistory();
+  setupWizard();
   setupReadTypeToggle();
   setupUploadSlots();
   setupSliders();
@@ -117,10 +120,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('run-accession')?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') doFetchRun();
   });
-  document.getElementById('btn-back')?.addEventListener('click', () => {
-    document.getElementById('workspace').classList.remove('show-results');
-    window.scrollTo(0, 0); // stacked (phone) layout: back to the top of the form
-  });
+  document.getElementById('btn-back')?.addEventListener('click', () => goBack());
   document.getElementById('btn-print')?.addEventListener('click', () => window.print());
   document.getElementById('btn-zip')?.addEventListener('click', downloadZip);
   document.getElementById('btn-hamr')?.addEventListener('click', downloadHamronized);
@@ -128,6 +128,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   setupPrint();
   setupLogsToggle();
   applyReadType();
+  applyViewState('wizard', 'reads', 'none');
 
   const logToTerm = (msg, level) => term.push(msg, level);
   setLogCallback(logToTerm);
@@ -172,62 +173,417 @@ function expandLogs() {
   document.getElementById('terminal-toggle').setAttribute('aria-expanded', 'true');
 }
 
-// ── Run options (fastp + database selection) ──
+// ── Run options (fastp + database selection + wizard steps) ──
 //
-// No modes: fastp QC is an independent toggle and any subset of the
-// databases can be selected. Defaults: ResFinder only, fastp off.
+// Logical pipeline sequence inside one fixed-height wizard card:
+// Reads → fastp (QC) → Human reads (Deacon) → [Intermediate FASTQ] →
+// Databases → Species → Cutoffs → [Genomic context (ARGjacent)] → Review & run.
+// Pressing top Forward on any step advances with the current/default settings.
+// Every step transition pushes a history entry so mobile swipe-back (and
+// browser Back) returns cleanly to the previous selection window.
+
+const STEP_LABELS = {
+  reads: 'Reads',
+  fastp: 'Quality control',
+  'fastp-settings': 'fastp parameters',
+  host: 'Human reads',
+  intermediates: 'Intermediate files',
+  databases: 'Databases',
+  species: 'Species',
+  thresholds: 'Cutoffs',
+  context: 'Genomic context',
+  review: 'Review & run',
+};
+
+let currentView = 'wizard'; // 'wizard' | 'results'
+let currentStep = 'reads';
+let navSeq = 0;
+let navStack = [{ seq: 0, view: 'wizard', step: 'reads' }];
+let navCursor = 0;
+
+function needsIntermediatesStep() {
+  return (state.runFastp && state.readType !== 'nanopore') || state.removeHost;
+}
+
+function activeSteps() {
+  const steps = ['reads', 'fastp', 'host'];
+  if (needsIntermediatesStep()) steps.push('intermediates');
+  steps.push('databases', 'species', 'thresholds');
+  if (state.readType === 'paired') steps.push('context');
+  steps.push('review');
+  return steps;
+}
+
+function nextStepFrom(step) {
+  if (step === 'fastp-settings') return 'host';
+  const list = activeSteps();
+  const idx = list.indexOf(step);
+  return (idx >= 0 && idx < list.length - 1) ? list[idx + 1] : null;
+}
+
+function prevStepFrom(step) {
+  if (step === 'fastp-settings') return 'fastp';
+  const list = activeSteps();
+  const idx = list.indexOf(step);
+  return idx > 0 ? list[idx - 1] : null;
+}
+
+function canAdvanceFrom(step) {
+  if (state.running || state.loadingReads) return false;
+  if (step === 'reads') return readsReady();
+  if (step === 'databases') return state.selectedDbs.size > 0;
+  if (step === 'review') return false;
+  return true;
+}
+
+function clampValidStep(step) {
+  if (!readsReady() || state.loadingReads) return 'reads';
+  if (step === 'fastp-settings') return state.readType === 'nanopore' ? 'fastp' : 'fastp-settings';
+  const steps = activeSteps();
+  if (steps.includes(step)) return step;
+  if (step === 'intermediates') return 'host';
+  if (step === 'context') return 'thresholds';
+  return 'reads';
+}
+
+function initHistory() {
+  navSeq = 0;
+  navStack = [{ seq: 0, view: 'wizard', step: 'reads' }];
+  navCursor = 0;
+  try {
+    history.replaceState({ op: true, seq: 0, view: 'wizard', step: 'reads' }, '');
+  } catch (_) {}
+
+  window.addEventListener('popstate', (e) => {
+    const st = e.state;
+    if (state.running) {
+      applyViewState('wizard', 'review', 'none');
+      return;
+    }
+    let targetView = 'wizard';
+    let targetStep = 'reads';
+    let dir = 'back';
+
+    if (st && st.op) {
+      const idx = navStack.findIndex(entry => entry.seq === st.seq);
+      if (idx >= 0) {
+        dir = idx < navCursor ? 'back' : idx > navCursor ? 'fwd' : 'none';
+        navCursor = idx;
+      }
+      targetView = st.view || 'wizard';
+      targetStep = st.step || 'reads';
+    } else {
+      navCursor = 0;
+    }
+
+    if (targetView === 'results' && !current) {
+      targetView = 'wizard';
+      targetStep = readsReady() ? 'review' : 'reads';
+    }
+    if (targetView === 'wizard') {
+      const clamped = clampValidStep(targetStep);
+      if (clamped !== targetStep) {
+        targetStep = clamped;
+        try {
+          history.replaceState({ op: true, seq: st?.seq ?? 0, view: 'wizard', step: targetStep }, '');
+        } catch (_) {}
+      }
+    }
+    applyViewState(targetView, targetStep, dir);
+  });
+}
+
+function pushNav(view, step, dir = 'fwd') {
+  if (view === currentView && (view === 'results' || step === currentStep)) {
+    applyViewState(view, step, 'none');
+    return;
+  }
+  const seq = ++navSeq;
+  navStack = navStack.slice(0, navCursor + 1);
+  navStack.push({ seq, view, step });
+  navCursor = navStack.length - 1;
+  try {
+    history.pushState({ op: true, seq, view, step }, '');
+  } catch (_) {}
+  applyViewState(view, step, dir);
+}
+
+function goBack() {
+  if (state.running || state.loadingReads) return;
+  if (navCursor > 0) {
+    history.back();
+    return;
+  }
+  if (currentView === 'results') {
+    applyViewState('wizard', readsReady() ? 'review' : 'reads', 'back');
+    return;
+  }
+  const prev = prevStepFrom(currentStep);
+  if (prev) applyViewState('wizard', prev, 'back');
+}
+
+function goForward() {
+  if (state.running || state.loadingReads || currentView !== 'wizard') return;
+  if (!canAdvanceFrom(currentStep)) return;
+  if (currentStep === 'fastp-settings') {
+    state.runFastp = true;
+    renderChoiceSteps();
+  }
+  if (currentStep === 'host' && state.removeHost) downloadHostIndex();
+  if (currentStep === 'context' && state.runContext && state.readType === 'paired') downloadFlankAnnot();
+  const next = nextStepFrom(currentStep);
+  if (next) pushNav('wizard', next, 'fwd');
+}
+
+function applyViewState(view, step, dir = 'none') {
+  currentView = view;
+  const ws = document.getElementById('workspace');
+  if (view === 'results') {
+    ws?.classList.add('show-results');
+    window.scrollTo(0, 0);
+    return;
+  }
+  ws?.classList.remove('show-results');
+  const prevStep = currentStep;
+  currentStep = step;
+
+  document.querySelectorAll('.wiz-step').forEach((el) => {
+    const active = el.dataset.step === step;
+    el.hidden = !active;
+    el.classList.remove('wiz-in-fwd', 'wiz-in-back');
+    if (active && dir !== 'none' && prevStep !== step) {
+      void el.offsetWidth;
+      el.classList.add(dir === 'back' ? 'wiz-in-back' : 'wiz-in-fwd');
+    }
+  });
+
+  const body = document.getElementById('wiz-body');
+  if (body) body.scrollTop = 0;
+
+  if (step === 'fastp-settings') refreshFastpPanel();
+  if (step === 'species') renderSpeciesUi();
+  if (step === 'review') {
+    renderReviewSummary();
+    updateRunButton();
+  }
+  renderChoiceSteps();
+  renderWizardBar();
+}
+
+function renderWizardBar() {
+  const steps = activeSteps();
+  const displayStep = currentStep === 'fastp-settings' ? 'fastp' : currentStep;
+  const idx = Math.max(0, steps.indexOf(displayStep));
+  const total = steps.length;
+
+  const numEl = document.getElementById('wiz-step-num');
+  const nameEl = document.getElementById('wiz-step-name');
+  const progEl = document.getElementById('wiz-prog-bar');
+  const prevBtn = document.getElementById('wiz-prev');
+  const nextBtn = document.getElementById('wiz-next');
+
+  if (numEl) numEl.textContent = state.running ? 'Running' : `Step ${idx + 1} of ${total}`;
+  if (nameEl) nameEl.textContent = state.running ? 'Analysis in progress' : (STEP_LABELS[currentStep] || '');
+  if (progEl) progEl.style.width = `${Math.round(((idx + 1) / total) * 100)}%`;
+
+  if (prevBtn) {
+    prevBtn.disabled = state.running || state.loadingReads || (currentStep === 'reads' && navCursor === 0);
+  }
+  if (nextBtn) {
+    nextBtn.disabled = !canAdvanceFrom(currentStep);
+  }
+}
+
+function setupWizard() {
+  document.getElementById('wiz-prev')?.addEventListener('click', () => goBack());
+  document.getElementById('wiz-next')?.addEventListener('click', () => goForward());
+  document.getElementById('btn-reads-continue')?.addEventListener('click', () => goForward());
+  document.getElementById('btn-db-continue')?.addEventListener('click', () => goForward());
+  document.getElementById('btn-species-continue')?.addEventListener('click', () => goForward());
+  document.getElementById('btn-species-skip')?.addEventListener('click', () => {
+    setSpecies('', false);
+    goForward();
+  });
+  document.getElementById('btn-thresh-continue')?.addEventListener('click', () => goForward());
+  document.getElementById('btn-thresh-reset')?.addEventListener('click', () => {
+    const id = document.getElementById('slider-id');
+    const cov = document.getElementById('slider-cov');
+    if (id) { id.value = '90'; document.getElementById('slider-id-val').textContent = '90'; }
+    if (cov) { cov.value = '90'; document.getElementById('slider-cov-val').textContent = '90'; }
+    updateThreshResetBtn();
+  });
+  document.getElementById('btn-fastp-custom')?.addEventListener('click', () => {
+    if (state.running || state.readType === 'nanopore') return;
+    state.runFastp = true;
+    renderChoiceSteps();
+    pushNav('wizard', 'fastp-settings', 'fwd');
+  });
+  document.getElementById('btn-fastp-done')?.addEventListener('click', () => {
+    state.runFastp = true;
+    renderChoiceSteps();
+    goForward();
+  });
+  document.getElementById('btn-fastp-reset')?.addEventListener('click', () => {
+    resetFastpDefaults();
+    refreshFastpPanel();
+    renderChoiceSteps();
+  });
+  document.querySelectorAll('[data-step-choice]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (state.running) return;
+      const step = btn.dataset.stepChoice;
+      const yes = btn.dataset.val === 'yes';
+      if (step === 'fastp') {
+        state.runFastp = yes;
+      } else if (step === 'host') {
+        state.removeHost = yes;
+        if (yes) downloadHostIndex();
+        renderHostUi();
+      } else if (step === 'intermediates') {
+        state.keepIntermediates = yes;
+      } else if (step === 'context') {
+        state.runContext = yes;
+        if (yes && state.readType === 'paired') downloadFlankAnnot();
+        renderContextUi();
+      }
+      renderChoiceSteps();
+      const next = nextStepFrom(step);
+      if (next) pushNav('wizard', next, 'fwd');
+    });
+  });
+  document.getElementById('review-list')?.addEventListener('click', (e) => {
+    if (state.running) return;
+    const row = e.target.closest('[data-jump]');
+    if (row) pushNav('wizard', row.dataset.jump, 'back');
+  });
+}
+
+function renderChoiceSteps() {
+  const nanopore = state.readType === 'nanopore';
+  const setChoice = (step, isYes) => {
+    document.querySelectorAll(`[data-step-choice="${step}"]`).forEach((btn) => {
+      const on = (btn.dataset.val === 'yes') === isYes;
+      btn.classList.toggle('is-selected', on);
+      btn.setAttribute('aria-pressed', String(on));
+    });
+  };
+  setChoice('fastp', state.runFastp);
+  setChoice('host', state.removeHost);
+  setChoice('intermediates', state.keepIntermediates);
+  setChoice('context', state.runContext);
+
+  const fpDesc = document.getElementById('fastp-step-desc');
+  if (fpDesc) {
+    fpDesc.textContent = nanopore
+      ? 'Nanopore mode: fastp reports read quality statistics only. No reads are trimmed or dropped.'
+      : 'Trims adapters and drops low-quality reads before alignment.';
+  }
+  const fpYesDesc = document.getElementById('fastp-yes-desc');
+  if (fpYesDesc) {
+    fpYesDesc.textContent = nanopore ? 'Generate quality report only' : 'Trim adapters and filter reads';
+  }
+  const fpCustomRow = document.getElementById('fastp-custom-row');
+  if (fpCustomRow) fpCustomRow.hidden = nanopore;
+  const fpCustomTag = document.getElementById('fastp-custom-tag');
+  if (fpCustomTag) fpCustomTag.hidden = !isFastpCustomized();
+}
+
+function renderReviewSummary() {
+  const list = document.getElementById('review-list');
+  if (!list) return;
+  const paired = state.readType === 'paired';
+  const nanopore = state.readType === 'nanopore';
+  const typeLabel = paired ? 'paired' : nanopore ? 'Nanopore' : 'single-end';
+  const fileNames = [state.files.r1, paired ? state.files.r2 : null].filter(Boolean);
+  const sample = fileNames.length ? sampleNameOf(fileNames.map(f => f.name)) : 'None';
+  const readsVal = fileNames.length
+    ? `${sample} (${typeLabel}, ${formatBytes(inputBytes())})`
+    : 'No reads selected';
+
+  const fastpVal = !state.runFastp ? 'Off'
+    : nanopore ? 'fastp (stats only)'
+      : isFastpCustomized() ? 'fastp (custom parameters)' : 'fastp (defaults)';
+
+  let hostVal = 'Keep all reads';
+  if (state.removeHost) {
+    hostVal = hostDownload ? `Remove with Deacon (${dlStatus(hostDownload)})` : 'Remove with Deacon';
+  }
+
+  const dbLabels = { resfinder: 'ResFinder', card_homolog: 'CARD', vfdb_core: 'VFDB', pointfinder: 'PointFinder' };
+  const chosenDbs = selectedDbs();
+  const pfFolder = pointfinderSpecies(state.species);
+  const dbParts = chosenDbs.map((k) => {
+    if (k === 'pointfinder' && !pfFolder) return 'PointFinder (needs species)';
+    const dl = DB_DOWNLOADS.get(k === 'pointfinder' ? pointKey() : k);
+    return dl ? `${dbLabels[k]} (${dlStatus(dl)})` : dbLabels[k];
+  });
+  const dbVal = dbParts.length ? dbParts.join(', ') : 'None selected';
+  const dbWarn = !chosenDbs.some(k => k !== 'pointfinder') && !(state.selectedDbs.has('pointfinder') && pfFolder);
+
+  const speciesVal = state.species || 'Not specified';
+  const idVal = document.getElementById('slider-id')?.value ?? '90';
+  const covVal = document.getElementById('slider-cov')?.value ?? '90';
+  const threshVal = `${idVal}% id · ${covVal}% cov`;
+
+  const rows = [
+    { step: 'reads', label: 'Reads', value: readsVal },
+    { step: 'fastp', label: 'Quality control', value: fastpVal },
+    { step: 'host', label: 'Human reads', value: hostVal },
+  ];
+  if (needsIntermediatesStep()) {
+    rows.push({
+      step: 'intermediates',
+      label: 'Intermediates',
+      value: state.keepIntermediates ? 'Save .fastq.gz for download' : 'Discard after alignment',
+    });
+  }
+  rows.push(
+    { step: 'databases', label: 'Databases', value: dbVal, warn: dbWarn },
+    { step: 'species', label: 'Species', value: speciesVal },
+    { step: 'thresholds', label: 'Cutoffs', value: threshVal },
+  );
+  if (paired) {
+    const ctxVal = !state.runContext ? 'Off'
+      : flankDownload ? `ARGjacent + annotator (${dlStatus(flankDownload)})` : 'ARGjacent + 3-layer annotator';
+    rows.push({ step: 'context', label: 'Genomic context', value: ctxVal });
+  }
+
+  list.innerHTML = rows.map(r => (
+    `<button class="review-row" type="button" data-jump="${r.step}">`
+    + `<span class="review-k">${esc(r.label)}</span>`
+    + `<span class="review-v${r.warn ? ' is-warn' : ''}" title="${esc(r.value)}">${esc(r.value)}</span>`
+    + `<span class="review-edit">Edit</span>`
+    + `</button>`
+  )).join('');
+}
 
 function selectedDbs() {
   return COMPREHENSIVE_DBS.filter(d => state.selectedDbs.has(d.key)).map(d => d.key);
 }
 
 function setupRunOptions() {
-  document.getElementById('opt-fastp')?.addEventListener('change', () => {
-    refreshFastpPanel();
-    updateRunButton();
-  });
-  // The settings panel never inflates on its own: a "fastp settings"
-  // expander appears beside the checkbox when fastp is on (reserving its
-  // space, so nothing moves), and only the user opens it.
-  document.getElementById('fastp-toggle')?.addEventListener('click', () => {
-    fastpExpanded = !fastpExpanded;
-    refreshFastpPanel();
-    // Bring the opened panel into view, with its checkbox.
-    if (fastpExpanded) document.getElementById('qc-row')?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() });
-  });
   // Sub-toggles gate their own fields: unchecking "Adapter trimming" greys
   // out the sequence inputs, etc.
   for (const id of ['fp-trim', 'fp-quality', 'fp-length']) {
-    document.getElementById(id)?.addEventListener('change', refreshFastpPanel);
+    document.getElementById(id)?.addEventListener('change', () => {
+      refreshFastpPanel();
+      renderChoiceSteps();
+    });
+  }
+  for (const id of ['fp-adapter-r1', 'fp-adapter-r2', 'fp-phred', 'fp-unqual-pct', 'fp-nlimit', 'fp-minlen', 'fp-maxlen', 'fp-polyg', 'fp-correction']) {
+    document.getElementById(id)?.addEventListener('change', renderChoiceSteps);
   }
   setupDbSelect();
   setupHostOption();
-  setupIntermediatesOption();
   setupContextOption();
   refreshFastpPanel();
-}
-
-function setupIntermediatesOption() {
-  const cb = document.getElementById('opt-intermediates');
-  if (!cb) return;
-  cb.checked = state.keepIntermediates;
-  cb.addEventListener('change', () => {
-    state.keepIntermediates = cb.checked;
-  });
+  renderChoiceSteps();
 }
 
 const FLANK_ANNOT_SIZE = '12.5 MB';
 let flankDownload = null; // { pct, promise } while flank_annot databases download
 
 function setupContextOption() {
-  const cb = document.getElementById('opt-context');
-  if (!cb) return;
-  cb.checked = state.runContext;
-  cb.addEventListener('change', () => {
-    state.runContext = cb.checked;
-    if (cb.checked && state.readType === 'paired') downloadFlankAnnot();
-    renderContextUi();
-  });
   renderContextUi();
 }
 
@@ -256,51 +612,62 @@ function downloadFlankAnnot() {
 }
 
 function renderContextUi() {
-  const row = document.getElementById('context-check');
-  const cb = document.getElementById('opt-context');
   const sizeEl = document.getElementById('context-size');
-  const bar = row?.querySelector('.db-prog > i');
-  if (!row || !cb) return;
-  const paired = state.readType === 'paired';
-  cb.disabled = !paired;
-  row.classList.toggle('db-waiting', !paired);
-  row.classList.toggle('downloading', paired && !!flankDownload);
-  if (!paired) {
-    if (sizeEl) sizeEl.textContent = 'needs paired-end';
-    if (bar) bar.style.width = '0';
-  } else if (flankDownload) {
+  const dlWrap = document.getElementById('context-dl');
+  const bar = document.getElementById('context-dl-bar');
+  const dlText = document.getElementById('context-dl-text');
+  if (flankDownload) {
     if (sizeEl) sizeEl.textContent = dlStatus(flankDownload);
+    if (dlWrap) dlWrap.hidden = false;
     if (bar) bar.style.width = (flankDownload.pct || 3) + '%';
+    if (dlText) dlText.textContent = `Downloading flank annotation DB (${dlStatus(flankDownload)})…`;
   } else {
     if (sizeEl) sizeEl.textContent = FLANK_ANNOT_SIZE + (state.flankCached ? ' · cached' : '');
+    if (dlWrap) dlWrap.hidden = true;
     if (bar) bar.style.width = '0';
   }
+  if (currentStep === 'review') renderReviewSummary();
 }
 
 // ── fastp settings panel ──
-//
-// Hidden until the user expands it via the toggle (visible only while the
-// fastp checkbox is on). Controls are replaced by a note for Nanopore
-// (fastp is Illumina-oriented and runs stats-only there), and paired-only
-// fields (R2 adapter, overlap correction) hide otherwise. Field values
-// always carry the defaults, so what the user sees is what fastp would use.
 
-let fastpExpanded = false;
+function isFastpCustomized() {
+  const el = (id) => document.getElementById(id);
+  if (!el('fp-trim')) return false;
+  return !el('fp-trim').checked
+    || !!el('fp-adapter-r1').value.trim()
+    || !!el('fp-adapter-r2').value.trim()
+    || !el('fp-quality').checked
+    || String(el('fp-phred').value) !== '15'
+    || String(el('fp-unqual-pct').value) !== '40'
+    || String(el('fp-nlimit').value) !== '5'
+    || !el('fp-length').checked
+    || String(el('fp-minlen').value) !== '15'
+    || String(el('fp-maxlen').value) !== '0'
+    || el('fp-polyg').value !== 'auto'
+    || el('fp-correction').checked;
+}
+
+function resetFastpDefaults() {
+  const el = (id) => document.getElementById(id);
+  if (!el('fp-trim')) return;
+  el('fp-trim').checked = true;
+  el('fp-adapter-r1').value = '';
+  el('fp-adapter-r2').value = '';
+  el('fp-quality').checked = true;
+  el('fp-phred').value = '15';
+  el('fp-unqual-pct').value = '40';
+  el('fp-nlimit').value = '5';
+  el('fp-length').checked = true;
+  el('fp-minlen').value = '15';
+  el('fp-maxlen').value = '0';
+  el('fp-polyg').value = 'auto';
+  el('fp-correction').checked = false;
+}
 
 function refreshFastpPanel() {
-  const cfg = document.getElementById('fastp-config');
-  if (!cfg) return;
-  const on = document.getElementById('opt-fastp').checked;
-  const nanopore = state.readType === 'nanopore';
+  if (!document.getElementById('fastp-panel')) return;
   const paired = state.readType === 'paired';
-  const toggle = document.getElementById('fastp-toggle');
-  if (toggle) {
-    toggle.classList.toggle('is-off', !on);
-    toggle.setAttribute('aria-expanded', String(on && fastpExpanded));
-  }
-  cfg.hidden = !(on && fastpExpanded);
-  document.getElementById('fastp-panel').hidden = nanopore;
-  document.getElementById('fastp-ont-note').hidden = !nanopore;
   const gate = (fieldsId, enabled) => {
     document.getElementById(fieldsId)?.querySelectorAll('input,select')
       .forEach(el => { el.disabled = !enabled; });
@@ -308,8 +675,10 @@ function refreshFastpPanel() {
   gate('fp-adapter-fields', document.getElementById('fp-trim').checked);
   gate('fp-quality-fields', document.getElementById('fp-quality').checked);
   gate('fp-length-fields', document.getElementById('fp-length').checked);
-  document.getElementById('fp-field-adapter-r2').style.display = paired ? '' : 'none';
-  document.getElementById('fp-correction-field').style.display = paired ? '' : 'none';
+  const r2Field = document.getElementById('fp-field-adapter-r2');
+  if (r2Field) r2Field.style.display = paired ? '' : 'none';
+  const corrField = document.getElementById('fp-correction-field');
+  if (corrField) corrField.style.display = paired ? '' : 'none';
 }
 
 // Read the panel into the options object the fastp worker understands.
@@ -349,57 +718,32 @@ function collectFastpOptions() {
   return opts;
 }
 
-// ── Steps ──
-//
-// One card, two steps. Reads come first: the drop zone, a public run or the
-// example. Settings and the Run button show once the reads are complete (one
-// file, or both files of a pair), so there is one thing to do at a time.
+// ── Reads step readiness ──
 
-const SETTINGS_NEXT = 'Shows up once your reads are in.';
 const SETTINGS_NEED_PAIR = 'Add the other file of the pair, or change the read type.';
-const SETTINGS_LOADING = 'Fetching the reads…';
-
-let settingsShown = false;
 
 function readsReady() {
   return !!state.files.r1 && (state.readType !== 'paired' || !!state.files.r2);
 }
 
-const scrollBehavior = () => (window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
-
 function renderSteps() {
   const any = !!(state.files.r1 || (state.readType === 'paired' && state.files.r2));
   const ready = readsReady() && !state.loadingReads;
   const show = (id, on) => { const el = document.getElementById(id); if (el) el.hidden = !on; };
-  show('read-type-row', any);
+  show('read-type-row', any && !state.loadingReads);
   // The fetch row stays while a download runs: its buttons show the progress.
   show('fetch-row', !any || state.loadingReads);
-  show('settings-body', ready);
-  show('run-row', ready);
-  show('settings-note', !ready);
-  document.getElementById('settings-col')?.classList.toggle('stage-locked', !ready);
-  const note = document.getElementById('settings-note');
-  if (note) note.textContent = state.loadingReads ? SETTINGS_LOADING : any ? SETTINGS_NEED_PAIR : SETTINGS_NEXT;
-  if (ready && !settingsShown) revealSettings();
+  show('reads-foot', any && !state.loadingReads);
+  const footNote = document.getElementById('reads-foot-note');
+  if (footNote) footNote.textContent = (any && !ready && !state.loadingReads) ? SETTINGS_NEED_PAIR : '';
+  const contBtn = document.getElementById('btn-reads-continue');
+  if (contBtn) contBtn.disabled = !ready;
   if (ready && state.readType === 'paired' && state.runContext) downloadFlankAnnot();
-  settingsShown = ready;
-}
-
-// Fade the settings in and, when the card no longer fits in the window,
-// bring its top into view so the settings are on screen.
-function revealSettings() {
-  for (const id of ['settings-body', 'run-row']) {
-    const el = document.getElementById(id);
-    if (!el) continue;
-    el.classList.remove('stage-in');
-    void el.offsetWidth; // restart the animation
-    el.classList.add('stage-in');
+  if (!ready && currentView === 'wizard' && currentStep !== 'reads') {
+    applyViewState('wizard', 'reads', 'back');
+  } else {
+    renderWizardBar();
   }
-  const card = document.getElementById('run');
-  const pane = card?.closest('.pane');
-  if (!card || !pane) return;
-  const viewBottom = Math.min(window.innerHeight, pane.getBoundingClientRect().bottom);
-  if (card.getBoundingClientRect().bottom > viewBottom) card.scrollIntoView({ block: 'start', behavior: scrollBehavior() });
 }
 
 // ── Read type ──
@@ -425,6 +769,7 @@ function applyReadType() {
   });
   renderFiles();
   refreshFastpPanel();
+  renderChoiceSteps();
   renderContextUi();
   updateRunButton();
 }
@@ -703,6 +1048,13 @@ function setupSpecies() {
     state.species = input.value.trim();
     state.speciesAuto = false;
     pointfinderSpeciesChanged();
+    renderSpeciesUi();
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      goForward();
+    }
   });
   input.addEventListener('change', () => current?.report?.setSpecies(state.species));
   const renderSpeciesList = (cabbageSpecies = []) => {
@@ -712,9 +1064,34 @@ function setupSpecies() {
     list.innerHTML = all.map(s => `<option value="${esc(s)}"></option>`).join('');
   };
   renderSpeciesList();
+  renderSpeciesUi();
   loadAssociations()
     .then((assoc) => renderSpeciesList(assoc.species))
     .catch((err) => term.push('CABBAGE species list unavailable: ' + err.message, 'warn'));
+}
+
+function renderSpeciesUi() {
+  const note = document.getElementById('species-note');
+  const skipBtn = document.getElementById('btn-species-skip');
+  if (skipBtn) skipBtn.textContent = state.species ? 'Clear & skip' : 'Skip';
+  if (!note) return;
+  const pfSelected = state.selectedDbs.has('pointfinder');
+  const pfOnly = pfSelected && !selectedDbs().some(k => k !== 'pointfinder');
+  const pfFolder = pointfinderSpecies(state.species);
+  if (state.species) {
+    const autoPrefix = state.speciesAuto ? 'Filled from run metadata. ' : '';
+    if (pfSelected && pfFolder) {
+      note.textContent = `${autoPrefix}PointFinder resistance mutations enabled; CABBAGE rates will also be checked.`;
+    } else if (pfSelected) {
+      note.textContent = `${autoPrefix}Not covered by PointFinder (10 covered taxa). CABBAGE rates will still be checked if available.`;
+    } else {
+      note.textContent = `${autoPrefix}CABBAGE tested resistance rates will be checked if available.`;
+    }
+  } else if (pfOnly) {
+    note.textContent = 'PointFinder is the only selected database and needs a supported species to run.';
+  } else {
+    note.textContent = 'You can also enter or change the species later on the results page.';
+  }
 }
 
 function setSpecies(text, auto) {
@@ -723,6 +1100,8 @@ function setSpecies(text, auto) {
   const input = document.getElementById('species');
   if (input) input.value = state.species;
   pointfinderSpeciesChanged();
+  renderSpeciesUi();
+  if (currentStep === 'review') renderReviewSummary();
 }
 
 function forgetAutoSpecies() {
@@ -743,18 +1122,34 @@ async function speciesFromOrganism(organism) {
 
 // ── Sliders ──
 
+function updateThreshResetBtn() {
+  const id = document.getElementById('slider-id');
+  const cov = document.getElementById('slider-cov');
+  const btn = document.getElementById('btn-thresh-reset');
+  if (btn && id && cov) btn.hidden = (id.value === '90' && cov.value === '90');
+}
+
 function setupSliders() {
   const id = document.getElementById('slider-id');
   const cov = document.getElementById('slider-cov');
-  id.addEventListener('input', () => { document.getElementById('slider-id-val').textContent = id.value; });
-  cov.addEventListener('input', () => { document.getElementById('slider-cov-val').textContent = cov.value; });
+  id.addEventListener('input', () => {
+    document.getElementById('slider-id-val').textContent = id.value;
+    updateThreshResetBtn();
+  });
+  cov.addEventListener('input', () => {
+    document.getElementById('slider-cov-val').textContent = cov.value;
+    updateThreshResetBtn();
+  });
+  updateThreshResetBtn();
 }
 
 function updateRunButton() {
   const btn = document.getElementById('btn-run');
   const hint = document.getElementById('run-hint');
+  if (!btn) return;
   const haveReads = readsReady() && !state.loadingReads;
   // PointFinder on its own needs a species it covers.
+  const pfOnly = state.selectedDbs.has('pointfinder') && !selectedDbs().some(k => k !== 'pointfinder');
   const haveDb = selectedDbs().some(k => k !== 'pointfinder') || (state.selectedDbs.has('pointfinder') && !!pointfinderSpecies(state.species));
   const ready = state.wasmReady && !state.running && haveDb && haveReads;
   btn.disabled = !ready;
@@ -765,8 +1160,10 @@ function updateRunButton() {
       hint.hidden = false;
       hint.textContent = `These reads (${formatBytes(inputBytes())}) may run out of memory in this browser. Chrome or Firefox on a computer handles them.`;
     } else if (ready || state.running || !state.wasmReady || !haveReads) {
-      // Without reads the Run row is not shown at all (renderSteps).
       hint.hidden = true;
+    } else if (pfOnly) {
+      hint.hidden = false;
+      hint.textContent = 'PointFinder needs a supported species (edit Species or add another database).';
     } else {
       hint.hidden = false;
       hint.textContent = 'Select at least one database.';
@@ -818,6 +1215,7 @@ async function loadExample() {
   const bar = prog?.querySelector('i');
   const totalBytes = EXAMPLE.files.reduce((n, f) => n + f.bytes, 0);
   let doneBytes = 0;
+  let loaded = false;
   const setPct = (pct) => {
     btn.textContent = `Example ↓ ${pct}%`;
     if (bar) bar.style.width = Math.max(pct, 3) + '%';
@@ -852,8 +1250,8 @@ async function loadExample() {
     }
     setSpecies(EXAMPLE.species, true);
     showUploadNote('');
-    updateRunButton();
-    term.push('Ready. Choose ResFinder (mecA, blaZ, aph(3\')-III…) or VFDB (PVL, hla, ica…) and run.', 'ok');
+    loaded = true;
+    term.push('Ready. Step through the options or press Next to use defaults.', 'ok');
   } catch (err) {
     term.push('Failed to load example: ' + err.message, 'error');
     expandLogs();
@@ -867,6 +1265,9 @@ async function loadExample() {
     state.loadingReads = false;
     renderFiles();
     updateRunButton();
+    if (loaded && readsReady() && currentView === 'wizard' && currentStep === 'reads') {
+      pushNav('wizard', 'fastp', 'fwd');
+    }
   }
 }
 
@@ -1023,6 +1424,13 @@ function renderDbUi() {
       if (bar) bar.style.width = '0';
     }
   });
+  const anyDb = state.selectedDbs.size > 0;
+  const dbWarn = document.getElementById('db-warn');
+  const dbCont = document.getElementById('btn-db-continue');
+  if (dbWarn) dbWarn.hidden = anyDb;
+  if (dbCont) dbCont.disabled = !anyDb;
+  renderWizardBar();
+  if (currentStep === 'review') renderReviewSummary();
 }
 
 function renderPointFinderRow(row) {
@@ -1052,14 +1460,6 @@ function renderPointFinderRow(row) {
 let hostDownload = null; // { pct, promise } while the index downloads
 
 function setupHostOption() {
-  const cb = document.getElementById('opt-host');
-  if (!cb) return;
-  cb.checked = state.removeHost;
-  cb.addEventListener('change', () => {
-    state.removeHost = cb.checked;
-    if (cb.checked) downloadHostIndex();
-    renderHostUi();
-  });
   isHostIndexCached()
     .then((cached) => { state.hostCached = cached; renderHostUi(); })
     .catch(() => { /* cache check is best-effort */ });
@@ -1091,18 +1491,21 @@ function downloadHostIndex() {
 }
 
 function renderHostUi() {
-  const row = document.getElementById('host-check');
-  if (!row) return;
-  const sizeEl = row.querySelector('.db-size');
-  const bar = row.querySelector('.db-prog > i');
-  row.classList.toggle('downloading', !!hostDownload);
+  const sizeEl = document.getElementById('host-size');
+  const dlWrap = document.getElementById('host-dl');
+  const bar = document.getElementById('host-dl-bar');
+  const dlText = document.getElementById('host-dl-text');
   if (hostDownload) {
     if (sizeEl) sizeEl.textContent = dlStatus(hostDownload);
+    if (dlWrap) dlWrap.hidden = false;
     if (bar) bar.style.width = (hostDownload.pct || 3) + '%';
+    if (dlText) dlText.textContent = `Downloading human index (${dlStatus(hostDownload)})…`;
   } else {
     if (sizeEl) sizeEl.textContent = HOST_INDEX.size + (state.hostCached ? ' · cached' : '');
+    if (dlWrap) dlWrap.hidden = true;
     if (bar) bar.style.width = '0';
   }
+  if (currentStep === 'review') renderReviewSummary();
 }
 
 // ── Clear cached data ──
@@ -1169,6 +1572,7 @@ async function doFetchRun() {
   btn.disabled = true;
   state.loadingReads = true;
   const original = btn.textContent;
+  let loaded = false;
   metaEl.hidden = true;
   try {
     term.push(`Looking up run ${acc} at ENA…`, 'info');
@@ -1209,8 +1613,8 @@ async function doFetchRun() {
       }
       setFile(slot, new File([data], spec.name, { type: 'application/gzip' }));
     }
-    updateRunButton();
-    term.push('Files ready. Start the analysis.', 'ok');
+    loaded = true;
+    term.push('Files ready. Step through the options or press Next to use defaults.', 'ok');
   } catch (err) {
     term.push('Could not fetch run: ' + err.message, 'error');
     expandLogs();
@@ -1221,6 +1625,9 @@ async function doFetchRun() {
     state.loadingReads = false;
     renderFiles();
     updateRunButton();
+    if (loaded && readsReady() && currentView === 'wizard' && currentStep === 'reads') {
+      pushNav('wizard', 'fastp', 'fwd');
+    }
   }
 }
 
@@ -1250,7 +1657,7 @@ async function doRun() {
       term.push(`[${i}/${n}] ${text}`, 'progress');
     };
     setFastpLog((t) => term.push(t, 'info'));
-    const runQc = document.getElementById('opt-fastp').checked;
+    const runQc = state.runFastp;
     const fastpOptions = runQc ? collectFastpOptions() : undefined;
     // Identity over the aligned part and coverage of the gene, applied to
     // KMA's output in the browser (thresholds.js).
@@ -1270,8 +1677,7 @@ async function doRun() {
     }
     const inputNames = files.map(f => f.name);
     const runContext = state.readType === 'paired' && state.runContext;
-    const keepIntermediates = !!document.getElementById('opt-intermediates')?.checked;
-    state.keepIntermediates = keepIntermediates;
+    const keepIntermediates = needsIntermediatesStep() && state.keepIntermediates;
     const result = await runComprehensive(files, state.readType, {
       onStep, runQc, removeHost, runContext, keepIntermediates, dbKeys: selectedDbs(), thresholds, fastpOptions, species: state.species,
       sampleName: sampleNameOf(inputNames),
@@ -1291,8 +1697,7 @@ async function doRun() {
       runQc, removeHost, runContext, keepIntermediates, thresholds, readType: state.readType, inputNames,
       pointRun: { selected: selectedDbs().includes('pointfinder'), species: state.species },
     });
-    document.getElementById('workspace').classList.add('show-results');
-    window.scrollTo(0, 0); // stacked (phone) layout: results start at the top
+    pushNav('results', 'review', 'fwd');
   } catch (err) {
     term.push('Error: ' + err.message, 'error');
     expandLogs();
@@ -1382,7 +1787,7 @@ function renderComprehensive({ qc, qcHtml, qcReads, host, context, analysisFiles
             : 'Clean reads are the trimmed FASTQs the databases were run against, covering the whole sample.')
           : (readType === 'nanopore'
             ? 'Nanopore mode: fastp reported quality statistics only; reads were not trimmed or filtered.'
-            : 'Trimmed reads were passed uncompressed to alignment and discarded afterwards for speed (tick "Keep intermediate FASTQ files for download" in Settings to save them as .fastq.gz).')} report.json records the exact fastp command and every filtering statistic.</p>` : ''}
+            : 'Trimmed reads were passed uncompressed to alignment and discarded afterwards for speed (choose Yes at "Keep intermediate FASTQ files?" to save them as .fastq.gz).')} report.json records the exact fastp command and every filtering statistic.</p>` : ''}
       </div>
     </details>`;
   }
@@ -1411,7 +1816,7 @@ function renderComprehensive({ qc, qcHtml, qcReads, host, context, analysisFiles
           ${readBtns}
           <button class="qc-dl-btn" type="button" data-host-dl="summary">deacon_summary.json ↓</button>
         </div>
-        <p class="opt-note">A read counts as human when at least 2 of its minimizers, and 1% of them, are in the human pangenome index. Paired reads are judged and removed together. The databases were run on the remaining reads.${(host?.reads || []).length ? '' : ' Filtered FASTQ files were passed uncompressed to alignment and discarded afterwards for speed (tick "Keep intermediate FASTQ files for download" in Settings to save them as .fastq.gz).'}</p>` : `
+        <p class="opt-note">A read counts as human when at least 2 of its minimizers, and 1% of them, are in the human pangenome index. Paired reads are judged and removed together. The databases were run on the remaining reads.${(host?.reads || []).length ? '' : ' Filtered FASTQ files were passed uncompressed to alignment and discarded afterwards for speed (choose Yes at "Keep intermediate FASTQ files?" to save them as .fastq.gz).'}</p>` : `
         <p class="qc-verdict qc-warn">Human read removal failed (${esc(host?.error || 'unknown error')}). The databases were run on all reads.</p>`}
       </div>
     </details>`;
@@ -1600,19 +2005,17 @@ function fmtCount(n) {
 // animation stays smooth while KMA/fastp/Deacon/ARGjacent crunch.
 function setRunning(on) {
   const btn = document.getElementById('btn-run');
+  const reviewView = document.getElementById('review-view');
   const status = document.getElementById('run-status');
   const exampleBtn = document.getElementById('btn-example');
   if (exampleBtn) exampleBtn.disabled = on;
   const fetchBtn = document.getElementById('btn-fetch-run');
   if (fetchBtn) fetchBtn.disabled = on;
-  if (on) {
-    btn.textContent = 'Running';
-    status.hidden = false;
-  } else {
-    btn.textContent = 'Run';
-    status.hidden = true;
-  }
+  if (reviewView) reviewView.hidden = on;
+  if (status) status.hidden = !on;
+  if (btn) btn.textContent = on ? 'Running' : 'Run';
   setLogoRunning(on);
+  renderWizardBar();
 }
 
 // ── Gene tables ──

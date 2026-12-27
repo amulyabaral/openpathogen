@@ -46,10 +46,10 @@ Each database downloads once from this site or [Zenodo](https://zenodo.org/recor
 
 ### Removing human reads
 
-- Tick **Remove human reads** for clinical samples such as swabs or tissue to filter out human DNA with Deacon before screening.
+- Choose **Yes** at the human reads step for clinical samples such as swabs or tissue to filter out human DNA with Deacon before screening.
 - The 239 MB human index downloads once and stays cached in your browser.
 - The report shows how many reads were removed. By default, trimmed and host-depleted FASTQs pass uncompressed between steps and are discarded after alignment for speed.
-- Tick **Keep intermediate FASTQ files for download** in Settings to save `.fastq.gz` outputs from fastp or Deacon.
+- Choose **Yes** at the intermediate FASTQ files step to save `.fastq.gz` outputs from fastp or Deacon.
 - Deacon does not catch every human read, so check local privacy rules before sharing filtered files. See [Human read removal](https://openpathogen.org/about.html#human-reads) and `deacon/WASM_BUILD.md` for details.
 
 ### hAMRonization export

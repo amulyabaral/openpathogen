@@ -97,18 +97,82 @@ code{font-size:var(--fs-sm);border:1px solid var(--rule);border-radius:var(--r);
 .seg-btn:hover:not(.active){border-color:var(--ink);position:relative;z-index:1}
 .seg-btn.active{background:var(--ink);color:var(--bg);border-color:var(--ink);position:relative;z-index:1;pointer-events:none}
 
-.form-step{display:flex;align-items:center;gap:10px;font-size:var(--fs-md);font-weight:600;margin:4px 0 12px}
-.form-step-n{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--ink);color:var(--bg);font-size:var(--fs-sm);font-weight:600}
-/* One card, two steps: Reads, then Settings once the reads are in
-   (renderSteps in app.js). Until then step 2 is a muted heading and a note. */
-.stage + .stage{margin-top:22px;padding-top:20px;border-top:1px solid var(--rule)}
-.stage-locked .form-step{color:var(--muted);margin-bottom:6px}
-.stage-locked .form-step-n{background:none;color:var(--muted);box-shadow:inset 0 0 0 1px var(--border)}
-.stage-in{animation:stage-in .35s ease}
-@keyframes stage-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
-@media (prefers-reduced-motion:reduce){.stage-in{animation:none}}
+/* Fixed-size step wizard card: height stays constant from Reads through Run. */
+.wizard{display:flex;flex-direction:column;height:440px;overflow:hidden}
+.wiz-bar{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--rule);flex-shrink:0;background:var(--bg)}
+.wiz-nav{display:inline-flex;align-items:center;gap:5px;padding:6px 12px;min-height:34px;font-size:var(--fs-sm);font-weight:500;border:1px solid var(--border);border-radius:var(--r);background:var(--bg);color:var(--ink);transition:border-color .15s,background .15s,color .15s}
+.wiz-nav:hover:not(:disabled){border-color:var(--ink);background:var(--ink);color:var(--bg)}
+.wiz-nav:disabled{opacity:.32;cursor:not-allowed}
+.wiz-arrow{display:block;width:14px;height:14px;flex-shrink:0}
+.wiz-meta{display:flex;align-items:center;justify-content:center;gap:6px;min-width:0;text-align:center;font-size:var(--fs-sm)}
+.wiz-step-num{font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
+.wiz-step-sep{color:var(--border)}
+.wiz-step-name{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wiz-prog{position:absolute;left:0;right:0;bottom:-1px;height:2px;background:transparent;pointer-events:none}
+.wiz-prog > i{display:block;height:100%;width:12.5%;background:var(--ink);transition:width .25s cubic-bezier(.4,0,.2,1)}
+
+.wiz-body{flex:1;min-height:0;overflow-y:auto;padding:22px 26px;display:flex;flex-direction:column}
+.wiz-step{display:flex;flex-direction:column;flex:1;min-height:100%}
+.wiz-step.wiz-in-fwd{animation:wiz-in-fwd .22s ease}
+.wiz-step.wiz-in-back{animation:wiz-in-back .22s ease}
+@keyframes wiz-in-fwd{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:none}}
+@keyframes wiz-in-back{from{opacity:0;transform:translateX(-14px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.wiz-step.wiz-in-fwd,.wiz-step.wiz-in-back{animation:none}.wiz-prog > i{transition:none}}
+
+.wiz-step-main{display:flex;flex-direction:column;flex:1}
+.wiz-centered{justify-content:center;max-width:560px;width:100%;margin:0 auto}
+.wiz-reads-main{justify-content:center}
+.wiz-q{font-size:var(--fs-lg);font-weight:600;letter-spacing:-0.015em;margin-bottom:6px}
+.wiz-desc{font-size:var(--fs-base);color:var(--muted);margin-bottom:18px;line-height:1.45}
+
+.choice-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.choice-btn{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:16px 18px;text-align:left;border:1px solid var(--border);border-radius:var(--r);background:var(--bg);color:var(--ink);transition:border-color .15s,background .15s,color .15s}
+.choice-btn:hover{border-color:var(--ink);background:#f6f6f6}
+.choice-btn.is-selected{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.choice-btn.is-selected:hover{opacity:.88;background:var(--ink);color:var(--bg)}
+.choice-head{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;width:100%}
+.choice-label{font-size:var(--fs-md);font-weight:600}
+.choice-badge{font-size:var(--fs-xs);padding:1px 7px;border-radius:10px;border:1px solid var(--border);color:var(--muted);font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
+.choice-btn.is-selected .choice-badge{border-color:rgba(255,255,255,.4);color:rgba(255,255,255,.9)}
+.choice-desc{font-size:var(--fs-sm);color:var(--muted);line-height:1.35}
+.choice-btn.is-selected .choice-desc{color:rgba(255,255,255,.8)}
+
+.wiz-extra{display:flex;align-items:center;gap:8px;margin-top:14px}
+.opt-note.wiz-note{margin-top:14px}
+.wiz-dl{display:flex;align-items:center;gap:10px;margin-top:12px}
+.wiz-dl-bar{flex:1;height:3px;background:var(--rule);border-radius:2px;overflow:hidden}
+.wiz-dl-bar > i{display:block;height:100%;width:0;background:var(--ink);transition:width .2s}
+
+.wiz-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:auto;padding-top:14px;border-top:1px solid var(--rule);flex-shrink:0}
+.wiz-foot .btn-primary{min-width:112px;justify-content:center;padding:8px 18px}
+.wiz-foot > .btn-primary:last-child{margin-left:auto}
+.wiz-foot-right{display:flex;align-items:center;gap:12px;margin-left:auto}
+.wiz-foot-warn{color:#9a6b00}
+.wiz-foot .clear-cache-btn{margin-top:0;align-self:center}
+
+.wiz-db-list{width:100%;margin-top:6px;gap:6px}
+.wiz-db-list .db-check{padding:8px 12px}
+.wiz-species-box{display:flex;flex-direction:column;gap:8px}
+.wiz-species-box #species{width:100%;max-width:440px;padding:9px 12px}
+
+.wiz-review-wrap{display:flex;flex-direction:column;flex:1;min-height:100%}
+.wiz-review-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:10px}
+.wiz-review-head .wiz-q{margin-bottom:0}
+.review-list{display:flex;flex-direction:column;border:1px solid var(--border);border-radius:var(--r);overflow:hidden;margin-bottom:12px}
+.review-row{display:grid;grid-template-columns:138px minmax(0,1fr) auto;align-items:center;gap:8px 12px;width:100%;padding:6px 12px;text-align:left;border:none;border-bottom:1px solid var(--rule);border-radius:0;background:var(--bg);font-size:var(--fs-sm);transition:background .12s}
+.review-row:last-child{border-bottom:none}
+.review-row:hover{background:#f6f6f6}
+.review-k{color:var(--muted);font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.review-v{color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.review-v.is-warn{color:#9a6b00}
+.review-edit{font-size:var(--fs-xs);color:var(--muted);text-decoration:underline;text-underline-offset:2px}
+.review-row:hover .review-edit{color:var(--ink)}
+.review-foot #run-hint{text-align:left;flex:1;min-width:0}
+
+.wizard .dz-empty{padding:30px 20px}
+.wizard .fetch-row{padding-top:6px;padding-bottom:2px}
+.wizard .fastp-panel{margin-top:4px;margin-bottom:14px}
 #run{scroll-margin-top:20px}
-#qc-row{scroll-margin:12px 0 84px}
 
 .dropzone{border:1px dashed var(--muted);border-radius:var(--r);margin-bottom:10px;transition:background .15s,border-color .15s}
 .dropzone.has-files{border-style:solid;border-color:var(--border)}
@@ -160,9 +224,9 @@ code{font-size:var(--fs-sm);border:1px solid var(--rule);border-radius:var(--r);
 /* Running state: inline fluid logo beside status text (plus button spinner for secondary actions) */
 .spinner{width:13px;height:13px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;animation:spin .7s linear infinite;flex-shrink:0}
 @keyframes spin{to{transform:rotate(360deg)}}
-.run-status{margin-top:16px;padding-top:16px;border-top:1px solid var(--rule);display:flex;align-items:center;gap:12px}
-.run-logo{display:block;height:18px;width:62.3px;flex-shrink:0;color:var(--ink)}
-.run-status-text{font-size:var(--fs-sm);color:var(--muted)}
+.run-status{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:14px;padding:20px 12px}
+.run-logo{display:block;height:28px;width:97px;flex-shrink:0;color:var(--ink)}
+.run-status-text{font-size:var(--fs-md);font-weight:500;color:var(--ink);max-width:480px}
 
 .terminal-card{padding:0;overflow:hidden}
 .terminal-header{display:flex;align-items:center;justify-content:space-between;width:100%;padding:8px 16px;color:var(--muted);background:none;border:none;border-bottom:1px solid var(--border);border-radius:0;text-align:left;cursor:pointer}
@@ -445,9 +509,21 @@ html.doc-body,body.doc-body{height:auto;overflow:auto}
   .seg-long{display:none}
   .seg-short{display:inline}
   .hero{text-align:left}
+  .wizard{height:470px}
+  .wiz-bar{padding:8px 10px;gap:6px}
+  .wiz-nav{padding:6px 10px;min-height:36px}
+  .wiz-meta{flex-direction:column;gap:0;line-height:1.25}
+  .wiz-step-num{font-size:var(--fs-xs)}
+  .wiz-step-sep{display:none}
+  .wiz-step-name{font-size:var(--fs-sm);color:var(--ink)}
+  .wiz-body{padding:16px}
+  .wiz-q{font-size:18px}
+  .wiz-desc{font-size:var(--fs-sm);margin-bottom:14px}
+  .choice-grid{gap:10px}
+  .choice-btn{padding:14px}
+  .review-row{grid-template-columns:108px minmax(0,1fr) auto;padding:6px 10px;gap:4px 8px}
   .card-body{padding:16px}
-  .run-row{margin:14px -16px -4px;padding:14px 16px}
-  .dz-empty{padding:26px 14px}
+  .wizard .dz-empty,.dz-empty{padding:22px 14px}
   /* Rows stack: the label sits above its control. */
   .row{flex-wrap:wrap;gap:8px 16px}
   .row > .label{flex-basis:100%;width:auto;padding-top:0}
@@ -456,9 +532,10 @@ html.doc-body,body.doc-body{height:auto;overflow:auto}
   .fetch-row #run-accession{flex:1 1 100%;max-width:none}
   .fetch-row .btn{flex:1 1 auto;justify-content:center}
   #btn-example{white-space:nowrap}
-  .run-row{flex-direction:column;align-items:stretch}
+  .wiz-foot{flex-wrap:wrap}
+  .review-foot{flex-direction:column;align-items:stretch}
+  .review-foot .btn-primary{width:100%;justify-content:center;margin-left:0}
   #run-hint{text-align:left}
-  .run-row .btn-primary{width:100%;justify-content:center}
   .db-list{width:100%}
   .ev .res-table{min-width:640px}
   .ev .res-table col:nth-child(1){width:110px!important}

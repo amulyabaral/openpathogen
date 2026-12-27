@@ -30,7 +30,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="favicon.png">
   <link rel="icon" id="site-favicon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="favicon.png">
-  <link rel="stylesheet" href="css/style.css?v=81">
+  <link rel="stylesheet" href="css/style.css?v=82">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -97,7 +97,7 @@
       {
         "@type": "Question",
         "name": "Can openpathogen remove human reads?",
-        "acceptedAnswer": { "@type": "Answer", "text": "Yes. Tick Remove human reads to filter them locally with Deacon. The 239 MB index only downloads once and stays cached. Keep in mind it won't catch every human read, so check local privacy rules before sharing filtered files." }
+        "acceptedAnswer": { "@type": "Answer", "text": "Yes. Choose Yes at the human reads step to filter them locally with Deacon. The 239 MB index only downloads once and stays cached. Keep in mind it won't catch every human read, so check local privacy rules before sharing filtered files." }
       },
       {
         "@type": "Question",
@@ -139,98 +139,121 @@
       <p class="lede">openpathogen is a free and open-source platform for screening sequencing reads for antimicrobial resistance and virulence genes directly in your browser, using your own computer hardware.</p>
     </div>
 
-    <section class="card" id="run" aria-label="Run an analysis">
-      <div class="card-body">
-      <div class="stage" id="stage-reads">
+    <section class="card wizard" id="run" aria-label="Run an analysis">
+      <div class="wiz-bar">
+        <button class="wiz-nav" id="wiz-prev" type="button" disabled aria-label="Previous step">
+          <svg class="wiz-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5L5.5 8 10 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Back</span>
+        </button>
+        <div class="wiz-meta" aria-live="polite">
+          <span class="wiz-step-num" id="wiz-step-num">Step 1 of 8</span>
+          <span class="wiz-step-sep" aria-hidden="true">·</span>
+          <span class="wiz-step-name" id="wiz-step-name">Reads</span>
+        </div>
+        <button class="wiz-nav wiz-nav-next" id="wiz-next" type="button" disabled aria-label="Next step" title="Continue with current or default setting">
+          <span>Next</span>
+          <svg class="wiz-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <div class="wiz-prog" aria-hidden="true"><i id="wiz-prog-bar"></i></div>
+      </div>
 
-      <h2 class="form-step"><span class="form-step-n">1</span>Reads</h2>
+      <div class="wiz-body" id="wiz-body">
 
-      <div class="dropzone" id="upload-grid">
-        <div class="dz-empty" id="dz-empty">
-          <svg class="dz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14v4.5A1.5 1.5 0 006.5 20h11a1.5 1.5 0 001.5-1.5V14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          <div class="dz-text">
-            <p class="dz-title">Drop FASTQ files here or <button class="dz-pick" type="button" data-pick>choose files</button></p>
-            <p class="opt-note">Plain or gzipped. For paired-end reads, select R1 and R2 together.</p>
+        <!-- Step: Reads -->
+        <div class="wiz-step" data-step="reads">
+          <div class="wiz-step-main wiz-reads-main">
+            <div class="dropzone" id="upload-grid">
+              <div class="dz-empty" id="dz-empty">
+                <svg class="dz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14v4.5A1.5 1.5 0 006.5 20h11a1.5 1.5 0 001.5-1.5V14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <div class="dz-text">
+                  <p class="dz-title">Drop FASTQ files here or <button class="dz-pick" type="button" data-pick>choose files</button></p>
+                  <p class="opt-note">Plain or gzipped. For paired-end reads, select R1 and R2 together.</p>
+                </div>
+              </div>
+              <ul class="file-list" id="file-list" hidden>
+                <li class="file-row" data-slot="r1">
+                  <span class="file-tag" data-tag="r1">R1</span>
+                  <span class="file-name" data-name="r1"></span>
+                  <button class="file-add" type="button" data-pick="r1">Add R1 file</button>
+                  <button class="file-x" type="button" data-clear="r1" aria-label="Remove file" title="Remove">&times;</button>
+                </li>
+                <li class="file-row" data-slot="r2">
+                  <span class="file-tag">R2</span>
+                  <span class="file-name" data-name="r2"></span>
+                  <button class="file-add" type="button" data-pick="r2">Add R2 file</button>
+                  <button class="file-x" type="button" data-clear="r2" aria-label="Remove file" title="Remove">&times;</button>
+                </li>
+              </ul>
+              <div class="file-actions" id="file-actions" hidden>
+                <button class="link-btn" type="button" id="btn-swap">Swap R1 and R2</button>
+                <button class="link-btn" type="button" data-pick>Choose other files</button>
+                <button class="link-btn" type="button" id="btn-clear-reads" title="Remove these reads and start again">Clear</button>
+              </div>
+              <input type="file" hidden multiple id="file-input" accept=".fastq,.fq,.gz,application/gzip,application/x-gzip">
+            </div>
+            <p class="opt-note upload-note" id="upload-note" role="status" hidden></p>
+
+            <div class="row row-top" id="read-type-row" hidden>
+              <span class="label" id="read-type-label">Read type</span>
+              <div class="opt-group">
+                <div class="seg" id="read-type" role="group" aria-labelledby="read-type-label">
+                  <button class="seg-btn active" type="button" data-type="paired" aria-pressed="true"><span class="seg-long">Illumina paired</span><span class="seg-short">Paired</span></button>
+                  <button class="seg-btn" type="button" data-type="single" aria-pressed="false">Single-end</button>
+                  <button class="seg-btn" type="button" data-type="nanopore" aria-pressed="false">Nanopore</button>
+                </div>
+                <p class="opt-note" id="read-type-note">Set from your files. Change it if needed.</p>
+              </div>
+            </div>
+
+            <div class="row fetch-row" id="fetch-row">
+              <label class="label" for="run-accession">Or fetch a public run</label>
+              <input type="text" id="run-accession" placeholder="Run accession (SRR…, ERR…, DRR…)" spellcheck="false" autocomplete="off" enterkeyhint="go">
+              <button class="btn" id="btn-fetch-run" type="button" title="Fetch sequencing reads from a public run. ENA is queried for organism, platform and layout, and the read type is set automatically. Files are limited to 1 GB each.">Fetch reads</button>
+              <button class="btn" id="btn-example" type="button" title="Load the example isolate: S. aureus USA300_TCH1516 (SRR10341524), a 48 MB community-associated MRSA run downloaded from ENA and cached in your browser.">Try an example (MRSA)</button>
+            </div>
+            <div class="fetch-prog" id="example-prog" aria-hidden="true" hidden><i></i></div>
+            <div class="fetch-meta" id="run-meta" hidden></div>
+          </div>
+
+          <div class="wiz-foot" id="reads-foot" hidden>
+            <p class="opt-note" id="reads-foot-note"></p>
+            <button class="btn btn-primary" id="btn-reads-continue" type="button" disabled>Continue</button>
           </div>
         </div>
-        <ul class="file-list" id="file-list" hidden>
-          <li class="file-row" data-slot="r1">
-            <span class="file-tag" data-tag="r1">R1</span>
-            <span class="file-name" data-name="r1"></span>
-            <button class="file-add" type="button" data-pick="r1">Add R1 file</button>
-            <button class="file-x" type="button" data-clear="r1" aria-label="Remove file" title="Remove">&times;</button>
-          </li>
-          <li class="file-row" data-slot="r2">
-            <span class="file-tag">R2</span>
-            <span class="file-name" data-name="r2"></span>
-            <button class="file-add" type="button" data-pick="r2">Add R2 file</button>
-            <button class="file-x" type="button" data-clear="r2" aria-label="Remove file" title="Remove">&times;</button>
-          </li>
-        </ul>
-        <div class="file-actions" id="file-actions" hidden>
-          <button class="link-btn" type="button" id="btn-swap">Swap R1 and R2</button>
-          <button class="link-btn" type="button" data-pick>Choose other files</button>
-          <button class="link-btn" type="button" id="btn-clear-reads" title="Remove these reads and start again">Clear</button>
-        </div>
-        <input type="file" hidden multiple id="file-input" accept=".fastq,.fq,.gz,application/gzip,application/x-gzip">
-      </div>
-      <p class="opt-note upload-note" id="upload-note" role="status" hidden></p>
 
-      <div class="row row-top" id="read-type-row" hidden>
-        <span class="label" id="read-type-label">Read type</span>
-        <div class="opt-group">
-          <div class="seg" id="read-type" role="group" aria-labelledby="read-type-label">
-            <button class="seg-btn active" type="button" data-type="paired" aria-pressed="true"><span class="seg-long">Illumina paired</span><span class="seg-short">Paired</span></button>
-            <button class="seg-btn" type="button" data-type="single" aria-pressed="false">Single-end</button>
-            <button class="seg-btn" type="button" data-type="nanopore" aria-pressed="false">Nanopore</button>
+        <!-- Step: Quality control (fastp) -->
+        <div class="wiz-step" data-step="fastp" hidden>
+          <div class="wiz-step-main wiz-centered">
+            <h2 class="wiz-q" id="step-fastp-title">Run fastp quality control?</h2>
+            <p class="wiz-desc" id="fastp-step-desc">Trims adapters and drops low-quality reads before alignment.</p>
+            <div class="choice-grid" role="group" aria-labelledby="step-fastp-title">
+              <button class="choice-btn" type="button" data-step-choice="fastp" data-val="yes">
+                <span class="choice-head">
+                  <span class="choice-label">Yes</span>
+                </span>
+                <span class="choice-desc" id="fastp-yes-desc">Trim adapters and filter reads</span>
+              </button>
+              <button class="choice-btn is-selected" type="button" data-step-choice="fastp" data-val="no">
+                <span class="choice-head">
+                  <span class="choice-label">No</span>
+                  <span class="choice-badge">Default</span>
+                </span>
+                <span class="choice-desc">Skip quality control</span>
+              </button>
+            </div>
+            <div class="wiz-extra" id="fastp-custom-row">
+              <button class="link-btn" id="btn-fastp-custom" type="button">Customize fastp parameters</button>
+              <span class="rep-tag rep-tag-muted" id="fastp-custom-tag" hidden>customized</span>
+            </div>
           </div>
-          <p class="opt-note" id="read-type-note">Set from your files. Change it if needed.</p>
         </div>
-      </div>
 
-      <div class="row fetch-row" id="fetch-row">
-        <label class="label" for="run-accession">Or fetch a public run</label>
-        <input type="text" id="run-accession" placeholder="Run accession (SRR…, ERR…, DRR…)" spellcheck="false" autocomplete="off" enterkeyhint="go">
-        <button class="btn" id="btn-fetch-run" type="button" title="Fetch sequencing reads from a public run. ENA is queried for organism, platform and layout, and the read type is set automatically. Files are limited to 1 GB each.">Fetch reads</button>
-        <button class="btn" id="btn-example" type="button" title="Load the example isolate: S. aureus USA300_TCH1516 (SRR10341524), a 48 MB community-associated MRSA run downloaded from ENA and cached in your browser.">Try an example (MRSA)</button>
-      </div>
-      <div class="fetch-prog" id="example-prog" aria-hidden="true" hidden><i></i></div>
-      <div class="fetch-meta" id="run-meta" hidden></div>
-
-      </div>
-      <div class="stage stage-locked" id="settings-col">
-
-      <h2 class="form-step"><span class="form-step-n">2</span>Settings</h2>
-      <p class="opt-note" id="settings-note">Shows up once your reads are in.</p>
-
-      <div id="settings-body" hidden>
-      <div class="row row-top">
-        <label class="label" for="species">Species</label>
-        <div class="opt-group species-group">
-          <input type="text" id="species" list="species-list" autocomplete="off" spellcheck="false" placeholder="For example E. coli">
-          <datalist id="species-list"></datalist>
-          <p class="opt-note">Optional. Adds CABBAGE resistance rates and PointFinder mutations.</p>
-        </div>
-      </div>
-
-      <div class="row row-top" id="qc-row">
-        <span class="label">Quality control</span>
-        <div class="opt-group">
-          <div class="fastp-head">
-            <label class="check-row">
-              <input type="checkbox" id="opt-fastp">
-              <span>Run fastp before alignment</span>
-            </label>
-            <button class="fastp-toggle is-off" id="fastp-toggle" type="button" aria-expanded="false" aria-controls="fastp-config">
-              fastp settings <svg class="chev fastp-caret" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </button>
-          </div>
-          <p class="opt-note">Trims adapters and drops low-quality reads.</p>
-
-          <div id="fastp-config" hidden>
+        <!-- Sub-step: fastp parameters -->
+        <div class="wiz-step" data-step="fastp-settings" hidden>
+          <div class="wiz-step-main">
+            <h2 class="wiz-q">fastp parameters</h2>
+            <p class="wiz-desc">These are fastp's defaults. Untick a group to skip that step.</p>
             <div class="fastp-panel" id="fastp-panel">
-              <p class="opt-note">These are fastp's defaults. Untick a group to skip that step.</p>
-
               <div class="fp-group">
                 <label class="check-row fp-group-head"><input type="checkbox" id="fp-trim" checked><span>Adapter trimming</span></label>
                 <div class="fp-fields" id="fp-adapter-fields">
@@ -272,117 +295,198 @@
                   </div>
                 </div>
               </div>
-
-              <p class="opt-note">The databases run on the trimmed reads.</p>
             </div>
-            <p class="opt-note" id="fastp-ont-note" hidden>Nanopore: fastp only reports statistics here. No reads are trimmed or dropped.</p>
+          </div>
+          <div class="wiz-foot">
+            <button class="link-btn" id="btn-fastp-reset" type="button">Reset defaults</button>
+            <button class="btn btn-primary" id="btn-fastp-done" type="button">Apply &amp; continue</button>
           </div>
         </div>
-      </div>
 
-      <div class="row row-top">
-        <span class="label" id="host-label">Human reads</span>
-        <div class="opt-group db-group">
-          <div class="db-list" role="group" aria-labelledby="host-label">
-            <label class="db-check" id="host-check">
-              <input type="checkbox" id="opt-host">
-              <span class="db-text"><span class="db-name">Remove human reads</span><span class="db-desc">with Deacon, before alignment</span></span>
-              <span class="db-size">239 MB</span>
-              <span class="db-prog" aria-hidden="true"><i></i></span>
-            </label>
+        <!-- Step: Human reads (Deacon) -->
+        <div class="wiz-step" data-step="host" hidden>
+          <div class="wiz-step-main wiz-centered">
+            <h2 class="wiz-q" id="step-host-title">Remove human reads?</h2>
+            <p class="wiz-desc">Filter out human DNA locally with Deacon before alignment. Useful for clinical samples such as swabs or tissue.</p>
+            <div class="choice-grid" role="group" aria-labelledby="step-host-title">
+              <button class="choice-btn" type="button" data-step-choice="host" data-val="yes">
+                <span class="choice-head">
+                  <span class="choice-label">Yes</span>
+                  <span class="choice-badge choice-badge-meta" id="host-size">239 MB</span>
+                </span>
+                <span class="choice-desc">Remove human DNA with Deacon</span>
+              </button>
+              <button class="choice-btn is-selected" type="button" data-step-choice="host" data-val="no">
+                <span class="choice-head">
+                  <span class="choice-label">No</span>
+                  <span class="choice-badge">Default</span>
+                </span>
+                <span class="choice-desc">Keep all reads</span>
+              </button>
+            </div>
+            <div class="wiz-dl" id="host-dl" hidden>
+              <div class="wiz-dl-bar"><i id="host-dl-bar"></i></div>
+              <span class="opt-note" id="host-dl-text"></span>
+            </div>
+            <p class="opt-note wiz-note">The 239 MB human index downloads once and stays cached locally.</p>
           </div>
-          <p class="opt-note">For samples with human DNA, such as swabs.</p>
         </div>
-      </div>
 
-      <div class="row row-top" id="intermediates-row">
-        <span class="label">Intermediate files</span>
-        <div class="opt-group db-group">
-          <label class="check-row">
-            <input type="checkbox" id="opt-intermediates">
-            <span>Keep intermediate FASTQ files for download</span>
-          </label>
-          <p class="opt-note" id="intermediates-note">Off by default so runs finish faster: trimmed and host-depleted reads pass uncompressed between steps and are discarded after alignment. Tick this if you want downloadable <code>.fastq.gz</code> files from fastp or Deacon (slower, especially on large metagenomes).</p>
-        </div>
-      </div>
-
-      <div class="row row-top db-row">
-        <span class="label" id="db-label">Databases</span>
-        <div class="opt-group db-group">
-          <div class="db-list" id="db-list" role="group" aria-labelledby="db-label">
-            <label class="db-check" data-db="resfinder">
-              <input type="checkbox" value="resfinder" checked>
-              <span class="db-text"><span class="db-name">ResFinder 2.6.0</span><span class="db-desc">acquired resistance genes</span></span>
-              <span class="db-size">12 MB</span>
-              <span class="db-prog" aria-hidden="true"><i></i></span>
-            </label>
-            <label class="db-check" data-db="card_homolog">
-              <input type="checkbox" value="card_homolog">
-              <span class="db-text"><span class="db-name">CARD 4.0.1</span><span class="db-desc">resistance genes, including intrinsic and efflux genes</span></span>
-              <span class="db-size">24 MB</span>
-              <span class="db-prog" aria-hidden="true"><i></i></span>
-            </label>
-            <label class="db-check" data-db="vfdb_core">
-              <input type="checkbox" value="vfdb_core">
-              <span class="db-text"><span class="db-name">VFDB set A</span><span class="db-desc">virulence factors</span></span>
-              <span class="db-size">78 MB</span>
-              <span class="db-prog" aria-hidden="true"><i></i></span>
-            </label>
-            <label class="db-check" data-db="pointfinder">
-              <input type="checkbox" value="pointfinder" checked>
-              <span class="db-text"><span class="db-name">PointFinder 4.1.1</span><span class="db-desc">resistance mutations of the species</span></span>
-              <span class="db-size">needs the species</span>
-              <span class="db-prog" aria-hidden="true"><i></i></span>
-            </label>
+        <!-- Step: Intermediate FASTQ files (conditional: fastp or Deacon enabled) -->
+        <div class="wiz-step" data-step="intermediates" hidden>
+          <div class="wiz-step-main wiz-centered">
+            <h2 class="wiz-q" id="step-inter-title">Keep intermediate FASTQ files?</h2>
+            <p class="wiz-desc">Off by default so runs finish faster: filtered reads pass uncompressed between steps and are discarded after alignment. Choose Yes to save downloadable <code>.fastq.gz</code> files (slower on large metagenomes).</p>
+            <div class="choice-grid" role="group" aria-labelledby="step-inter-title">
+              <button class="choice-btn" type="button" data-step-choice="intermediates" data-val="yes">
+                <span class="choice-head">
+                  <span class="choice-label">Yes</span>
+                </span>
+                <span class="choice-desc">Save downloadable .fastq.gz files</span>
+              </button>
+              <button class="choice-btn is-selected" type="button" data-step-choice="intermediates" data-val="no">
+                <span class="choice-head">
+                  <span class="choice-label">No</span>
+                  <span class="choice-badge">Default</span>
+                </span>
+                <span class="choice-desc">Discard after alignment (faster)</span>
+              </button>
+            </div>
           </div>
-          <button class="clear-cache-btn" id="btn-clear-cache" type="button" title="Delete everything openpathogen has stored in this browser (IndexedDB): database indexes, CABBAGE snapshots, and the example or any fetched public runs. Your own uploaded files are never stored, so there is nothing of those to clear.">Clear cached data</button>
         </div>
-      </div>
 
-      <div class="row row-top" id="context-row">
-        <span class="label" id="context-label">Genomic context</span>
-        <div class="opt-group db-group">
-          <div class="db-list" role="group" aria-labelledby="context-label">
-            <label class="db-check" id="context-check">
-              <input type="checkbox" id="opt-context" checked>
-              <span class="db-text"><span class="db-name">ARGjacent 0.6.0 + 3-layer annotator</span><span class="db-desc">certified ±10 kb flanks, neighboring genes &amp; mobile-element tags</span></span>
-              <span class="db-size" id="context-size">12.5 MB</span>
-              <span class="db-prog" aria-hidden="true"><i></i></span>
-            </label>
+        <!-- Step: Databases -->
+        <div class="wiz-step" data-step="databases" hidden>
+          <div class="wiz-step-main">
+            <h2 class="wiz-q" id="db-label">Which databases to screen?</h2>
+            <div class="db-list wiz-db-list" id="db-list" role="group" aria-labelledby="db-label">
+              <label class="db-check" data-db="resfinder">
+                <input type="checkbox" value="resfinder" checked>
+                <span class="db-text"><span class="db-name">ResFinder 2.6.0</span><span class="db-desc">acquired resistance genes</span></span>
+                <span class="db-size">12 MB</span>
+                <span class="db-prog" aria-hidden="true"><i></i></span>
+              </label>
+              <label class="db-check" data-db="card_homolog">
+                <input type="checkbox" value="card_homolog">
+                <span class="db-text"><span class="db-name">CARD 4.0.1</span><span class="db-desc">resistance genes, including intrinsic and efflux genes</span></span>
+                <span class="db-size">24 MB</span>
+                <span class="db-prog" aria-hidden="true"><i></i></span>
+              </label>
+              <label class="db-check" data-db="vfdb_core">
+                <input type="checkbox" value="vfdb_core">
+                <span class="db-text"><span class="db-name">VFDB set A</span><span class="db-desc">virulence factors</span></span>
+                <span class="db-size">78 MB</span>
+                <span class="db-prog" aria-hidden="true"><i></i></span>
+              </label>
+              <label class="db-check" data-db="pointfinder">
+                <input type="checkbox" value="pointfinder" checked>
+                <span class="db-text"><span class="db-name">PointFinder 4.1.1</span><span class="db-desc">resistance mutations of the species</span></span>
+                <span class="db-size">needs the species</span>
+                <span class="db-prog" aria-hidden="true"><i></i></span>
+              </label>
+            </div>
           </div>
-          <p class="opt-note" id="context-note">Reconstructs certified flanking DNA around detected genes without assembly and annotates de novo ORFs, insertion sequences, transposons, integrons, plasmid replicons, and chromosomal core markers.</p>
+          <div class="wiz-foot">
+            <button class="clear-cache-btn" id="btn-clear-cache" type="button" title="Delete everything openpathogen has stored in this browser (IndexedDB): database indexes, CABBAGE snapshots, and the example or any fetched public runs. Your own uploaded files are never stored, so there is nothing of those to clear.">Clear cached data</button>
+            <div class="wiz-foot-right">
+              <span class="opt-note wiz-foot-warn" id="db-warn" hidden>Select at least one database.</span>
+              <button class="btn btn-primary" id="btn-db-continue" type="button">Continue</button>
+            </div>
+          </div>
         </div>
-      </div>
 
-      <div id="kma-options">
-      <div class="row slider-row">
-        <label class="label" for="slider-id" title="Identical bases over the aligned part of the gene">Min identity</label>
-        <input type="range" id="slider-id" min="0" max="100" step="1" value="90">
-        <span class="slider-val"><span id="slider-id-val">90</span>%</span>
-      </div>
-      <div class="row slider-row">
-        <label class="label" for="slider-cov" title="Aligned part of the gene over its full length">Min coverage</label>
-        <input type="range" id="slider-cov" min="0" max="100" step="1" value="90">
-        <span class="slider-val"><span id="slider-cov-val">90</span>%</span>
-      </div>
-      <div class="row">
-        <span class="label"></span>
-        <p class="opt-note">A hit with enough identity but too little coverage is listed as a partial gene.</p>
-      </div>
-      </div><!-- /kma-options -->
-      </div><!-- /settings-body -->
+        <!-- Step: Species -->
+        <div class="wiz-step" data-step="species" hidden>
+          <div class="wiz-step-main wiz-centered">
+            <h2 class="wiz-q" id="step-species-title">Species (optional)</h2>
+            <p class="wiz-desc">Adds PointFinder resistance mutations and CABBAGE tested resistance rates. Leave blank for unknown isolates or metagenomes.</p>
+            <div class="wiz-species-box">
+              <label class="sr-only" for="species">Species</label>
+              <input type="text" id="species" list="species-list" autocomplete="off" spellcheck="false" placeholder="For example E. coli or S. aureus" enterkeyhint="next">
+              <datalist id="species-list"></datalist>
+              <p class="opt-note" id="species-note">You can also enter or change the species later on the results page.</p>
+            </div>
+          </div>
+          <div class="wiz-foot">
+            <button class="btn" id="btn-species-skip" type="button">Skip</button>
+            <button class="btn btn-primary" id="btn-species-continue" type="button">Continue</button>
+          </div>
+        </div>
 
-      </div>
+        <!-- Step: Gene calling cutoffs -->
+        <div class="wiz-step" data-step="thresholds" hidden>
+          <div class="wiz-step-main wiz-centered">
+            <h2 class="wiz-q" id="step-thresh-title">Identity and coverage cutoffs</h2>
+            <p class="wiz-desc">Defaults match ResFinder (90% identity, 90% coverage). A hit with enough identity but too little coverage is listed as a partial gene.</p>
+            <div id="kma-options">
+              <div class="row slider-row">
+                <label class="label" for="slider-id" title="Identical bases over the aligned part of the gene">Min identity</label>
+                <input type="range" id="slider-id" min="0" max="100" step="1" value="90">
+                <span class="slider-val"><span id="slider-id-val">90</span>%</span>
+              </div>
+              <div class="row slider-row">
+                <label class="label" for="slider-cov" title="Aligned part of the gene over its full length">Min coverage</label>
+                <input type="range" id="slider-cov" min="0" max="100" step="1" value="90">
+                <span class="slider-val"><span id="slider-cov-val">90</span>%</span>
+              </div>
+            </div>
+          </div>
+          <div class="wiz-foot">
+            <button class="link-btn" id="btn-thresh-reset" type="button" hidden>Reset to 90%</button>
+            <button class="btn btn-primary" id="btn-thresh-continue" type="button">Continue</button>
+          </div>
+        </div>
 
-      <div class="run-row" id="run-row" hidden>
-        <p class="opt-note" id="run-hint" hidden></p>
-        <button class="btn btn-primary" id="btn-run" type="button" disabled>Run</button>
-      </div>
+        <!-- Step: Genomic context (ARGjacent, paired-end only) -->
+        <div class="wiz-step" data-step="context" hidden>
+          <div class="wiz-step-main wiz-centered">
+            <h2 class="wiz-q" id="step-context-title">Reconstruct genomic context?</h2>
+            <p class="wiz-desc">ARGjacent 0.6.0 reconstructs certified &plusmn;10 kb flanks around detected genes without assembly and annotates ORFs, insertion sequences, transposons, integrons, plasmid replicons, and core markers.</p>
+            <div class="choice-grid" role="group" aria-labelledby="step-context-title">
+              <button class="choice-btn is-selected" type="button" data-step-choice="context" data-val="yes">
+                <span class="choice-head">
+                  <span class="choice-label">Yes</span>
+                  <span class="choice-badge">Default</span>
+                  <span class="choice-badge choice-badge-meta" id="context-size">12.5 MB</span>
+                </span>
+                <span class="choice-desc">Reconstruct &plusmn;10 kb flanks &amp; annotate</span>
+              </button>
+              <button class="choice-btn" type="button" data-step-choice="context" data-val="no">
+                <span class="choice-head">
+                  <span class="choice-label">No</span>
+                </span>
+                <span class="choice-desc">Skip genomic context</span>
+              </button>
+            </div>
+            <div class="wiz-dl" id="context-dl" hidden>
+              <div class="wiz-dl-bar"><i id="context-dl-bar"></i></div>
+              <span class="opt-note" id="context-dl-text"></span>
+            </div>
+          </div>
+        </div>
 
-      <div class="run-status" id="run-status" hidden>
-        <svg class="run-logo" id="run-logo" viewBox="-64 -28 1024 296" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M0,120A120,120 0 1,0 240,120A120,120 0 1,0 0,120ZM360,0H536A120,120 0 0,1 536,240H360A120,120 0 0,1 360,0ZM360,56H536A64,64 0 0,1 536,184H360A64,64 0 0,1 360,56Z"/></svg>
-        <span class="run-status-text">Analysis in progress. The Logs panel below shows the progress of each step.</span>
-      </div>
+        <!-- Step: Review & run -->
+        <div class="wiz-step" data-step="review" hidden>
+          <div class="wiz-review-wrap" id="review-view">
+            <div class="wiz-step-main">
+              <div class="wiz-review-head">
+                <h2 class="wiz-q">Ready to run</h2>
+                <span class="opt-note">Click any row to edit</span>
+              </div>
+              <div class="review-list" id="review-list"></div>
+            </div>
+            <div class="wiz-foot review-foot">
+              <p class="opt-note" id="run-hint" hidden></p>
+              <button class="btn btn-primary" id="btn-run" type="button" disabled>Run</button>
+            </div>
+          </div>
+
+          <div class="run-status" id="run-status" hidden>
+            <svg class="run-logo" id="run-logo" viewBox="-64 -28 1024 296" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M0,120A120,120 0 1,0 240,120A120,120 0 1,0 0,120ZM360,0H536A120,120 0 0,1 536,240H360A120,120 0 0,1 360,0ZM360,56H536A64,64 0 0,1 536,184H360A64,64 0 0,1 360,56Z"/></svg>
+            <span class="run-status-text">Analysis in progress. The Logs panel below shows the progress of each step.</span>
+            <span class="opt-note">Running locally in your browser. Open Logs below for details.</span>
+          </div>
+        </div>
 
       </div>
     </section>
@@ -395,7 +499,7 @@
         <dt>Which inputs are supported?</dt>
         <dd>Plain or gzipped FASTQ files from Illumina (paired or single-end) or Oxford Nanopore. Multi-GB isolates and metagenomes are supported. You can also fetch public SRA/ENA runs up to 1 GB per file.</dd>
         <dt>Can openpathogen remove human reads?</dt>
-        <dd>Yes. Tick <b>Remove human reads</b> to filter them locally with <a href="https://github.com/bede/deacon" target="_blank" rel="noopener">Deacon</a>. The 239 MB index only downloads once and stays cached. Keep in mind it won't catch every human read, so check local privacy rules before sharing filtered files.</dd>
+        <dd>Yes. Choose <b>Yes</b> at the human reads step to filter them locally with <a href="https://github.com/bede/deacon" target="_blank" rel="noopener">Deacon</a>. The 239 MB index only downloads once and stays cached. Keep in mind it won't catch every human read, so check local privacy rules before sharing filtered files.</dd>
         <dt>How do I cite openpathogen?</dt>
         <dd>A short paper is in preparation. For now, please cite <a href="https://doi.org/10.1186/s12859-018-2336-6" target="_blank" rel="noopener">KMA</a>, <a href="https://doi.org/10.1093/bioinformatics/bty560" target="_blank" rel="noopener">fastp</a>, <a href="https://doi.org/10.1093/nar/gkag780" target="_blank" rel="noopener">CABBAGE</a>, <a href="https://doi.org/10.1101/2025.06.09.658732" target="_blank" rel="noopener">Deacon</a> (if used), <a href="https://doi.org/10.1093/jac/dkx217" target="_blank" rel="noopener">PointFinder</a> (if used), and the databases you used.</dd>
       </dl>
@@ -434,7 +538,7 @@
 </div>
 
 <script src="js/vendor/fflate.min.js"></script>
-  <script type="module" src="js/app.js?v=76"></script>
+  <script type="module" src="js/app.js?v=77"></script>
 
 </body>
 </html>
