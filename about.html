@@ -11,7 +11,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="favicon.png">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="favicon.png">
-  <link rel="stylesheet" href="css/style.css?v=85">
+  <link rel="stylesheet" href="css/style.css?v=86">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="openpathogen">
   <meta property="og:title" content="About openpathogen: how in-browser AMR detection works">
@@ -96,7 +96,7 @@
         <li>Add your reads (<code>.fastq</code> or <code>.fastq.gz</code>) by dropping them on the page or using the file picker. Multi-GB isolates and large metagenomes stream straight from disk rather than loading into memory. For paired-end reads, select both files together so openpathogen can pair R1 and R2 from the filenames. The read type is detected automatically (paired-end for two files, or Nanopore vs. single-end from read length). You can switch it manually if needed. To try the app quickly, click <strong>Try an example (MRSA)</strong> to load <em>S. aureus</em> USA300_TCH1516 (<a href="https://www.ebi.ac.uk/ena/browser/view/SRR10341524" target="_blank" rel="noopener">SRR10341524</a>, 48 MB). You can also use <strong>Fetch reads</strong> with any SRA/ENA accession (SRR, ERR, or DRR, up to 1 GB per file). Public runs fill in species and read type from ENA and skip any third unpaired file.</li>
         <li>Step through the pipeline options in order (or press <strong>Next</strong> at the top of the card to accept defaults): fastp quality control, human read removal with Deacon, whether to keep intermediate <code>.fastq.gz</code> files (if either filtering step is on), databases (ResFinder and PointFinder by default, plus optional CARD and VFDB), optional species (for PointFinder and CABBAGE rates), identity and coverage cutoffs, and ARGjacent genomic context on paired-end runs.</li>
         <li>You can also enter or change the species later on the results page to look up CABBAGE rates.</li>
-        <li>Click <strong>Run</strong>. Expand <strong>Logs</strong> inside the progress card (or toggle <strong>Nerd mode</strong> on the results page to see full tables, QC cards, and the run log).</li>
+        <li>Click <strong>Run</strong>. Use <strong>Show logs</strong> at the bottom of the progress window (or toggle <strong>Nerd mode</strong> on the results page to see full tables, QC cards, and the run log).</li>
       </ol>
     </section>
 

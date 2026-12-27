@@ -168,37 +168,31 @@ document.addEventListener('DOMContentLoaded', async () => {
     updateRunButton();
   } catch (err) {
     term.push('Init failed: ' + err.message, 'error');
-    expandLogs();
   }
 });
 
-// ── Logs panel (lives inside the Analysis-in-progress card; collapsed by default) ──
+// ── Logs drawer (docked at the bottom of the Analysis-in-progress card; closed by default) ──
+
+function setLogsOpen(open) {
+  const card = document.getElementById('terminal-card');
+  const toggle = document.getElementById('terminal-toggle');
+  const label = document.getElementById('terminal-toggle-label');
+  if (!card || !toggle) return;
+  card.classList.toggle('collapsed', !open);
+  toggle.setAttribute('aria-expanded', String(open));
+  if (label) label.textContent = open ? 'Hide logs' : 'Show logs';
+  if (open && term.el) term.el.scrollTop = term.el.scrollHeight;
+}
 
 function setupLogsToggle() {
   const card = document.getElementById('terminal-card');
   const toggle = document.getElementById('terminal-toggle');
-  const status = document.getElementById('run-status');
   if (!card || !toggle) return;
-  toggle.addEventListener('click', () => {
-    const collapsed = card.classList.toggle('collapsed');
-    toggle.setAttribute('aria-expanded', String(!collapsed));
-    status?.classList.toggle('logs-open', !collapsed);
-    if (!collapsed && term.el) term.el.scrollTop = term.el.scrollHeight;
-  });
+  toggle.addEventListener('click', () => setLogsOpen(card.classList.contains('collapsed')));
 }
 
 function collapseLogs() {
-  const card = document.getElementById('terminal-card');
-  const toggle = document.getElementById('terminal-toggle');
-  const status = document.getElementById('run-status');
-  card?.classList.add('collapsed');
-  toggle?.setAttribute('aria-expanded', 'false');
-  status?.classList.remove('logs-open');
-}
-
-function expandLogs() {
-  // Intentionally does not auto-open the log panel during a run; errors are
-  // surfaced inline where the user is looking and also recorded in the log.
+  setLogsOpen(false);
 }
 
 // ── Run options (fastp + database selection + wizard steps) ──
@@ -515,8 +509,8 @@ function applyViewState(view, step, dir = 'none', gene = null) {
     }
   });
 
-  const body = document.getElementById('wiz-body');
-  if (body) body.scrollTop = 0;
+  const main = document.querySelector(`.wiz-step[data-step="${step}"] .wiz-step-main`);
+  if (main) main.scrollTop = 0;
 
   if (step === 'fastp-settings') refreshFastpPanel();
   if (step === 'species') renderSpeciesUi();
@@ -1689,7 +1683,6 @@ async function clearCachedData() {
     term.push('Selected databases download again the next time they are used. Nothing was uploaded; the cache was only on this device.', 'info');
   } catch (err) {
     term.push('Could not clear the cache: ' + err.message, 'error');
-    expandLogs();
   } finally {
     btn.disabled = false;
   }
@@ -2365,7 +2358,6 @@ function bindArgjacentCard(area) {
         current.report?.setContext?.(failed);
         slot.innerHTML = renderArgjacentCard(failed, false);
         term.push('ARGjacent error: ' + err.message, 'error');
-        expandLogs();
       } finally {
         setLogoRunning(false);
         if (createdTmp) releaseActiveTmpRun();
