@@ -864,8 +864,9 @@ function majority(counts, i) {
 }
 
 // One gene from sister templates whose reads are one allele (sisterTest
-// "one"): the pooled evidence in the coordinates of the template closest to
-// the pooled consensus, which then becomes the anchor (first member).
+// "one"): the pooled evidence in the coordinates of the best-supported
+// reference allele (members[0], ordered by depth, reads, identity, and
+// coverage), with the remaining similar templates as sister alleles.
 // Returns { members, maps, evidence, closest, anchorCovered } or null.
 export function poolSisters(result, members) {
   const align = (anchor) => members.map(x => {
@@ -882,37 +883,22 @@ export function poolSisters(result, members) {
   };
   let pool = build(members[0]);
   if (!pool?.evidence) return null;
-  // The closest template: the one the pooled consensus aligns to best,
-  // matches minus mismatches over the positions it shares with the anchor
-  // (a shorter template that is a part of another matches without a
-  // difference, but leaves out sequence the reads have). Ties keep KMA's
-  // best-scoring template.
-  // A template the reads match exactly over its whole length names the
-  // allele, as in assembly-based tools (AMRFinderPlus's EXACT), when it is
-  // nearly as long as the gene, or is a whole coding sequence itself (aadA1
-  // inside ant(3'')-Ia, which ResFinder annotates from an upstream start):
-  // the longest such one.
+  // Score every member against the pooled consensus for match detail and ties,
+  // keeping members[0] (highest depth, reads, identity, coverage) as the anchor.
   const ev = pool.evidence;
   const scores = pool.members.map((x, k) => {
     const m = matrixOf(result, x.template);
     const d = differencesTo(ev.consensus, ev.depth, m.ref, pool.maps[k], ev.junk);
     return { template: x.template, length: m.n, coding: codingTemplate(m.ref), diffs: d.diffs, compared: d.compared, score: d.compared - 2 * d.diffs };
   });
-  const exact = scores.filter(s => s.diffs === 0 && s.compared >= s.length && (s.length >= 0.9 * ev.n || s.coding))
-    .sort((a, b) => b.length - a.length);
-  let best = exact[0] || scores.reduce((a, b) => (b.score > a.score ? b : a), scores[0]);
-  if (best.template !== pool.members[0].template) {
-    const re = build(pool.members.find(x => x.template === best.template));
-    if (re?.evidence) pool = re;
-  }
-  // A closest template whose frame the sample breaks (a frameshift or stop
+  let best = scores[0];
+  // A reference template whose frame the sample breaks (a frameshift or stop
   // in ant(3'')-Ia's upstream start) gives way to a sister nearly as close
   // whose frame gives the whole protein (aadA1, two differences): the
   // database annotates the same gene from two starts.
   const broken = (e) => e?.translation?.status === 'premature_stop' && e.translation.confident;
   if (broken(pool.evidence)) {
-    const alts = scores.filter(s => s.template !== best.template && s.coding && s.compared && s.diffs / s.compared <= 0.01)
-      .sort((a, b) => b.score - a.score);
+    const alts = scores.filter(s => s.template !== best.template && s.coding && s.compared && s.diffs / s.compared <= 0.01);
     for (const a of alts) {
       const re = build(pool.members.find(x => x.template === a.template));
       if (re?.evidence && re.evidence.translation?.status === 'complete') { pool = re; best = a; break; }

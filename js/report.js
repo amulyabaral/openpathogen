@@ -133,7 +133,12 @@ function buildModel(results, thresholds) {
       classes: a.classes, byClass: a.byClass, antibiotics: a.antibiotics,
       spectrumKnown: a.spectrumKnown, mechanism: a.mechanism || null, notes: a.notes, tag: a.tag,
     });
-    e.best = e.hits.slice().sort((x, y) => (y.identity ?? 0) - (x.identity ?? 0) || (y.coverage ?? 0) - (x.coverage ?? 0))[0];
+    e.best = e.hits.slice().sort((x, y) =>
+      (y.depth ?? 0) - (x.depth ?? 0)
+      || (y.frags ?? 0) - (x.frags ?? 0)
+      || (y.identity ?? 0) - (x.identity ?? 0)
+      || (y.coverage ?? 0) - (x.coverage ?? 0)
+    )[0];
     // Every hit's warnings, not only the best one's: with two databases,
     // each names the database it comes from.
     const dbs = new Set(e.hits.map(h => h.dbLabel));
@@ -311,50 +316,44 @@ function abTooltip(ab) {
   return bits.join(' · ');
 }
 
-function renderAbundanceCell(ab, scale, metric) {
+function renderAbundanceCell(ab, metric) {
   if (!ab) return '<span class="simple-ab"><span class="ab-val muted">—</span></span>';
   const tip = abTooltip(ab);
-  let val = '—', unit = '', bar = '';
+  let val = '—', unit = '';
   if (metric === 'clr') {
-    if (ab.clr != null) {
-      val = fmtClr(ab.clr);
-      unit = ' CLR';
-      const w = ab.clrSingleton ? 0 : Math.min(50, Math.round(50 * Math.abs(ab.clr) / scale.maxAbsClr));
-      const fill = w > 0
-        ? (ab.clr >= 0 ? `<i class="is-pos" style="left:50%;width:${Math.max(3, w)}%"></i>` : `<i class="is-neg" style="right:50%;width:${Math.max(3, w)}%"></i>`)
-        : '';
-      bar = `<span class="ab-bar is-clr">${fill}</span>`;
-    }
+    if (ab.clr != null) { val = fmtClr(ab.clr); unit = ' CLR'; }
   } else if (metric === 'rel') {
-    if (ab.rel != null) {
-      val = fmtRel(ab.rel);
-      bar = `<span class="ab-bar"><i style="width:${Math.max(4, Math.min(100, Math.round(ab.rel)))}%"></i></span>`;
-    }
+    if (ab.rel != null) { val = fmtRel(ab.rel); unit = ' rel'; }
   } else if (metric === 'fpkm') {
-    if (ab.fpkm != null) {
-      val = fmtFpkm(ab.fpkm);
-      unit = ' FPKM';
-      const w = scale.maxFpkm > 0 ? Math.max(4, Math.round(100 * ab.fpkm / scale.maxFpkm)) : 0;
-      bar = `<span class="ab-bar"><i style="width:${w}%"></i></span>`;
-    }
+    if (ab.fpkm != null) { val = fmtFpkm(ab.fpkm); unit = ' FPKM'; }
   } else if (ab.depth != null) {
     val = fmtDepth(ab.depth);
-    const w = scale.maxDepth > 0 ? Math.max(4, Math.round(100 * ab.depth / scale.maxDepth)) : 0;
-    bar = `<span class="ab-bar"><i style="width:${w}%"></i></span>`;
   }
-  return `<span class="simple-ab" title="${esc(tip)}">${bar}<span class="ab-val">${esc(val)}${unit ? `<span class="ab-unit">${esc(unit)}</span>` : ''}</span></span>`;
+  return `<span class="simple-ab" title="${esc(tip)}"><span class="ab-val${val === '—' ? ' muted' : ''}">${esc(val)}${unit ? `<span class="ab-unit">${esc(unit)}</span>` : ''}</span></span>`;
+}
+
+function renderPctBarCell(val, kind, { warn = false, tip = '' } = {}) {
+  if (val == null) return '<span class="simple-pct"><span class="pct-val muted">—</span></span>';
+  const clamped = Math.max(0, Math.min(100, val));
+  const txt = clamped >= 99.95 ? '100%' : `${clamped.toFixed(1)}%`;
+  const w = Math.max(2, Math.round(clamped * 10) / 10);
+  return `<span class="simple-pct${warn ? ' is-warn' : ''}" title="${esc(tip)}">`
+    + `<span class="pct-val">${txt}<span class="pct-unit"> ${kind}</span></span>`
+    + `<span class="pct-bar"><i style="width:${w}%"></i></span></span>`;
+}
+
+function renderIdCell(hit) {
+  const id = hit?.identity;
+  const cov = hit?.coverage;
+  const tip = id != null ? `${id.toFixed(1)}% identity` + (cov != null ? ` · ${cov.toFixed(1)}% coverage` : '') : '';
+  return renderPctBarCell(id, 'id', { warn: id != null && id < 95, tip });
 }
 
 function renderCovCell(hit, hasWarn = false) {
   const cov = hit?.coverage;
   const id = hit?.identity;
-  if (cov == null) return '<span class="simple-cov"><span class="cov-val">—</span></span>';
-  const pctNum = Math.max(0, Math.min(100, Math.round(cov)));
-  const warn = hasWarn || cov < 95;
-  const tip = `${cov.toFixed(1)}% coverage` + (id != null ? ` · ${id.toFixed(1)}% identity` : '');
-  return `<span class="simple-cov${warn ? ' is-warn' : ''}" title="${esc(tip)}">`
-    + `<span class="cov-val">${pctNum}%<span class="cov-unit"> cov</span></span>`
-    + `<span class="cov-bar"><i style="width:${Math.max(2, pctNum)}%"></i></span></span>`;
+  const tip = cov != null ? `${cov.toFixed(1)}% coverage` + (id != null ? ` · ${id.toFixed(1)}% identity` : '') : '';
+  return renderPctBarCell(cov, 'cov', { warn: hasWarn || (cov != null && cov < 95), tip });
 }
 
 function renderMetricToggle(activeMetric, hasFpkm) {
@@ -549,7 +548,7 @@ export function mountReport(el, ctx) {
       bodyHtml += `<section class="simple-sec"><div class="simple-sec-head"><h3 class="simple-sec-title">Resistance genes (${acquired.length})</h3>${toggle}</div>${clrHint}`;
       groups.forEach((grp, gi) => {
         const colHeads = gi === 0
-          ? `<span class="simple-col-heads"><span class="col-ab">${esc(metricMeta.col)}</span><span class="col-cov">Cov</span><span class="col-chev" aria-hidden="true"></span></span>`
+          ? `<span class="simple-col-heads"><span class="col-pct" title="Sequence identity over the aligned part of the gene">Id</span><span class="col-pct" title="Coverage across the full gene length">Cov</span><span class="col-ab" title="${esc(metricMeta.tip)}">${esc(metricMeta.col)}</span><span class="col-chev" aria-hidden="true"></span></span>`
           : '';
         bodyHtml += `<div class="simple-group"><div class="simple-group-head"><span class="simple-group-name">${esc(grp.g.label)}</span>${colHeads}</div><div class="simple-list">`;
         for (const item of grp.items) {
@@ -567,12 +566,13 @@ export function mountReport(el, ctx) {
             ctxBadge,
             e.warnings.length ? '<span class="rep-tag rep-tag-warn">check alignment</span>' : '',
           ].filter(Boolean).join('');
-          const abCell = renderAbundanceCell(amrAb.byItem.get(e), amrAb, metric);
+          const idCell = renderIdCell(e.best);
           const covCell = renderCovCell(e.best, e.warnings.length > 0);
+          const abCell = renderAbundanceCell(amrAb.byItem.get(e), metric);
           bodyHtml += `<button type="button" class="simple-row gene-btn" data-sec="${e.best.section}" data-template="${esc(e.best.template)}">`
             + `<span class="simple-row-main"><span class="simple-row-top"><span class="simple-gene">${esc(e.gene)}</span>${tags}</span>`
             + `<span class="simple-sub">${mechTxt}${esc(drugTxt)}</span></span>`
-            + `<span class="simple-metrics">${abCell}${covCell}</span>${ROW_CHEV}</button>`;
+            + `<span class="simple-metrics">${idCell}${covCell}${abCell}</span>${ROW_CHEV}</button>`;
         }
         bodyHtml += '</div></div>';
       });
@@ -609,18 +609,19 @@ export function mountReport(el, ctx) {
       bodyHtml += `<section class="simple-sec"><div class="simple-sec-head"><h3 class="simple-sec-title">Virulence factors (${vfHits.length})</h3>${toggle}</div>`;
       ordered.forEach(([cat, hits], ci) => {
         const colHeads = ci === 0
-          ? `<span class="simple-col-heads"><span class="col-ab">${esc(metricMeta.col)}</span><span class="col-cov">Cov</span><span class="col-chev" aria-hidden="true"></span></span>`
+          ? `<span class="simple-col-heads"><span class="col-pct" title="Sequence identity over the aligned part of the gene">Id</span><span class="col-pct" title="Coverage across the full gene length">Cov</span><span class="col-ab" title="${esc(metricMeta.tip)}">${esc(metricMeta.col)}</span><span class="col-chev" aria-hidden="true"></span></span>`
           : '';
         bodyHtml += `<div class="simple-group"><div class="simple-group-head"><span class="simple-group-name">${esc(cat)}</span>${colHeads}</div><div class="simple-list">`;
         for (const h of hits) {
           const factor = h.vf?.factor && h.vf.factor !== h.name ? `<span class="simple-mech">${esc(h.vf.factor)}</span>` : '';
           const prod = h.vf?.product ? (factor ? ` · ${esc(h.vf.product)}` : esc(h.vf.product)) : '';
-          const abCell = renderAbundanceCell(vfAb.byItem.get(h), vfAb, metric);
+          const idCell = renderIdCell(h);
           const covCell = renderCovCell(h, (h.warnings || []).length > 0);
+          const abCell = renderAbundanceCell(vfAb.byItem.get(h), metric);
           bodyHtml += `<button type="button" class="simple-row gene-btn" data-sec="${h.section}" data-template="${esc(h.template)}">`
             + `<span class="simple-row-main"><span class="simple-row-top"><span class="simple-gene">${esc(h.name)}</span></span>`
             + `${(factor || prod) ? `<span class="simple-sub">${factor}${prod}</span>` : ''}</span>`
-            + `<span class="simple-metrics">${abCell}${covCell}</span>${ROW_CHEV}</button>`;
+            + `<span class="simple-metrics">${idCell}${covCell}${abCell}</span>${ROW_CHEV}</button>`;
         }
         bodyHtml += '</div></div>';
       });
@@ -648,7 +649,7 @@ export function mountReport(el, ctx) {
         bodyHtml += `<button type="button" class="simple-row gene-btn" data-sec="${e.best.section}" data-template="${esc(e.best.template)}">`
           + `<span class="simple-row-main"><span class="simple-row-top"><span class="simple-gene">${esc(e.gene)}</span><span class="rep-tag rep-tag-muted">intrinsic</span></span>`
           + `<span class="simple-sub">${mechTxt}${esc(drugs ? cap1(drugs) : 'Antibiotics not listed')}</span></span>`
-          + `<span class="simple-metrics"><span class="simple-ab"><span class="ab-val">${esc(dTxt)}</span></span>${renderCovCell(e.best)}</span>${ROW_CHEV}</button>`;
+          + `<span class="simple-metrics">${renderIdCell(e.best)}${renderCovCell(e.best)}<span class="simple-ab"><span class="ab-val">${esc(dTxt)}</span></span></span>${ROW_CHEV}</button>`;
       }
       bodyHtml += '</div></details>';
     }
@@ -660,14 +661,15 @@ export function mountReport(el, ctx) {
       for (const h of hits.slice(0, 15)) {
         const mechTxt = h.mechanism ? `<span class="simple-mech">${esc(h.mechanism)}</span> · ` : '';
         const clsTxt = h.classes.length ? `${classGroup(h.classes[0]).label}` : '';
+        const phrase = h.call ? partialPhrase(h.call) : null;
         const sub = clsTxt
           ? `${mechTxt}${esc(clsTxt)}`
-          : esc(h.coverage != null && h.identity != null ? `${h.identity.toFixed(1)}% identity` : fmtPartial(h));
+          : esc(phrase ? cap1(phrase) : fmtPartial(h));
         const dTxt = h.depth != null ? fmtDepth(h.depth) : '—';
         bodyHtml += `<button type="button" class="simple-row gene-btn" data-sec="${h.section}" data-template="${esc(h.template)}">`
           + `<span class="simple-row-main"><span class="simple-row-top"><span class="simple-gene">${esc(h.name)}</span><span class="rep-tag rep-tag-muted">${tag(h)}</span></span>`
           + `<span class="simple-sub">${sub}</span></span>`
-          + `<span class="simple-metrics"><span class="simple-ab"><span class="ab-val">${esc(dTxt)}</span></span>${renderCovCell(h, true)}</span>${ROW_CHEV}</button>`;
+          + `<span class="simple-metrics">${renderIdCell(h)}${renderCovCell(h, true)}<span class="simple-ab"><span class="ab-val">${esc(dTxt)}</span></span></span>${ROW_CHEV}</button>`;
       }
       bodyHtml += '</div></details>';
     }

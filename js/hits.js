@@ -31,7 +31,7 @@ import { parseResFile } from './resfinder-db.js';
 import { alleleLabel, geneName, sameVariantFamily } from './genes.js';
 import { classifyRow, hitStatus, normaliseThresholds, num } from './thresholds.js';
 import { alnBlocksOf, alignmentCheck, alignmentWarning, partialByAlignment } from './aln-check.js';
-import { EVIDENCE, hasEvidence, geneEvidence, sisterTest, poolSisters, matrixOf, alignTemplates } from './evidence.js';
+import { EVIDENCE, hasEvidence, geneEvidence, sisterTest, poolSisters, matrixOf, alignTemplates, mapstatOf } from './evidence.js';
 
 // A beta-lactamase family: ResFinder's "blaCTX-M-15", CARD's "CTX-M-15".
 const blaFamily = (name) => {
@@ -58,14 +58,31 @@ export function sameGene(a, b) {
 
 const pct = (frac) => Math.round(frac * 10000) / 100;
 
+// Rank sister-allele candidates so the reference allele is the one with the
+// strongest read support and alignment match: highest depth, then most aligned
+// reads/fragments, highest identity, highest coverage, KMA score, and template.
+function compareCandidates(a, b) {
+  return (b.depth - a.depth)
+    || (b.reads - a.reads)
+    || (b.identity - a.identity)
+    || (b.coverage - a.coverage)
+    || (b.score - a.score)
+    || a.template.localeCompare(b.template);
+}
+
+function readsOf(ms, template) {
+  const mr = ms?.rows?.get(String(template).trim());
+  return mr ? (Number(mr.fragmentCountAln ?? mr.fragmentCount ?? mr.readCount) || 0) : 0;
+}
+
 // { called: [hit], partial: [hit], merged, below } for one runAnalysis
 // result, cached on it per thresholds. A hit is one gene:
 //   { row, template, name, status, by, numbers: {identity, coverage, depth,
 //     source}, members: [{template, row}], evidence, closest, related,
 //     warnings: [text], notes: [text], warning, check }
-// row is its template's .res row (the closest allele when reads were
-// pooled), by says what made a hit partial: 'coverage', 'alignment',
-// 'stop' or 'frameshift'.
+// row is its template's .res row (the reference allele with the strongest depth,
+// reads, identity and coverage when reads were pooled), by says what made a hit
+// partial: 'coverage', 'alignment', 'stop' or 'frameshift'.
 export function classifyResult(result, thresholds) {
   const th = normaliseThresholds(thresholds);
   const key = JSON.stringify(th);
@@ -95,6 +112,7 @@ export function classifyResult(result, thresholds) {
 
 function classifyWithEvidence(result, rows, th, out) {
   const blocks = alnBlocksOf(result);
+  const ms = mapstatOf(result);
   const idMin = pct(th.identity);
   // Candidates: every template at the identity threshold, whatever its
   // coverage (a sister holding a small part of the reads still completes
@@ -105,15 +123,20 @@ function classifyWithEvidence(result, rows, th, out) {
     const check = alignmentCheck(blocks.get(row.Template));
     const rescue = !(qi != null && qi >= idMin) && partialByAlignment(check, th);
     if ((qi != null && qi >= idMin) || rescue) {
-      cands.push({ template: row.Template, row, name: geneName(row.Template, result.database), score: num(row.Score) || 0, check, rescue });
+      cands.push({
+        template: row.Template, row, name: geneName(row.Template, result.database),
+        depth: num(row.Depth) || 0, reads: readsOf(ms, row.Template),
+        identity: qi || 0, coverage: num(row.Template_Coverage) || 0,
+        score: num(row.Score) || 0, check, rescue,
+      });
     } else {
       out.below++;
     }
   }
-  cands.sort((a, b) => b.score - a.score || a.template.localeCompare(b.template));
+  cands.sort(compareCandidates);
 
   // Templates of one gene, by name; within a gene, sisters whose reads are
-  // one allele form one cluster, best-scoring template first.
+  // one allele form one cluster, seeded by the best-supported reference allele.
   const families = [];
   for (const c of cands) {
     let fam = families.find(f => sameGene(f[0].name, c.name));
@@ -168,7 +191,7 @@ function classifyWithEvidence(result, rows, th, out) {
 
 // Templates the database names as different genes can be one locus whose
 // reads KMA spread over them (Serratia's chromosomal AmpC as blaSRT-2,
-// blaSRT-1 and blaSST-1). A cluster joins a higher-scoring one of another
+// blaSRT-1 and blaSST-1). A cluster joins a better-supported one of another
 // name when their templates share most short words (KMER-mers, sampled every
 // STEP bases: about 88% identity or more) and the sister test finds one
 // allele at 90% identity or more.
@@ -184,17 +207,21 @@ function mergeAcrossNames(result, clusters) {
       all.add(w);
       if (i % STEP === 0) sample.push(w);
     }
-    return { m, all, sample, score: cl.members[0].score };
+    return { m, all, sample };
   });
-  const order = clusters.map((cl, k) => k).sort((a, b) => (info[a]?.score ?? 0) - (info[b]?.score ?? 0));
+  // Weakest-first merge order; each cluster checks stronger targets strongest-first.
+  const order = clusters.map((cl, k) => k)
+    .sort((a, b) => compareCandidates(clusters[b].members[0], clusters[a].members[0]));
+  const rankOf = new Map(order.map((k, idx) => [k, idx]));
+  const strongestFirst = order.slice().reverse();
   const gone = new Set();
   for (const k of order) {
     const b = clusters[k], ib = info[k];
     if (!ib || !ib.sample.length) continue;
     let target = null;
-    for (let a = 0; a < clusters.length && !target; a++) {
+    for (const a of strongestFirst) {
       const ia = info[a];
-      if (a === k || gone.has(a) || !ia || ia.score < ib.score) continue;
+      if (a === k || gone.has(a) || !ia || rankOf.get(a) <= rankOf.get(k)) continue;
       if (sameGene(clusters[a].members[0].name, b.members[0].name)) continue; // tested already
       const len = ib.m.n / ia.m.n;
       if (len < 0.8 || len > 1.25) continue;
@@ -202,7 +229,7 @@ function mergeAcrossNames(result, clusters) {
       for (const w of ib.sample) if (ia.all.has(w)) shared++;
       if (shared < SHARED * ib.sample.length) continue;
       const t = sisterTest(result, clusters[a].members, clusters[a].maps, b.members[0]);
-      if (t.relation === 'one' && t.identity >= MERGE_IDENTITY) target = { a, t };
+      if (t.relation === 'one' && t.identity >= MERGE_IDENTITY) { target = { a, t }; break; }
     }
     if (!target) continue;
     const A = clusters[target.a];
@@ -223,7 +250,7 @@ function mergeAcrossNames(result, clusters) {
 }
 
 function buildGene(result, cl, th) {
-  let members = cl.members;
+  let members = cl.members.slice().sort(compareCandidates);
   let ev = null, closest = null, numbers = null;
   const anchorRow = () => members[0].row;
   const kmaNumbers = () => ({
@@ -293,7 +320,16 @@ function flagLowDepth(genes) {
 
 function classifyByNumbers(result, rows, th, out) {
   const blocks = alnBlocksOf(result);
+  const ms = mapstatOf(result);
   const partials = [];
+  const rankOf = (g) => ({
+    template: g.template,
+    depth: g.numbers.depth || 0,
+    reads: readsOf(ms, g.template),
+    identity: g.numbers.identity || 0,
+    coverage: g.numbers.coverage || 0,
+    score: num(g.row.Score) || 0,
+  });
   const asGene = (row, status, by, check) => {
     const g = {
       row, template: row.Template, name: geneName(row.Template, result.database), db: result.database, status, by,
@@ -312,10 +348,10 @@ function classifyByNumbers(result, rows, th, out) {
     const g = asGene(row, status, by, check);
     if (status === 'called') out.called.push(g); else partials.push(g);
   }
-  // One partial hit per gene, the one with the most of the gene well
-  // aligned, unless the gene is already called.
-  const extent = (h) => h.check ? h.check.goodFraction : (h.numbers.coverage || 0) / 100;
-  partials.sort((a, b) => extent(b) - extent(a));
+  out.called.sort((a, b) => compareCandidates(rankOf(a), rankOf(b)));
+  // One partial hit per gene, preferring the best-supported reference allele,
+  // unless the gene is already called.
+  partials.sort((a, b) => compareCandidates(rankOf(a), rankOf(b)));
   for (const p of partials) {
     if (out.called.some(c => sameGene(c.name, p.name)) || out.partial.some(k => sameGene(k.name, p.name))) out.merged++;
     else out.partial.push(p);
