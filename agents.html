@@ -11,7 +11,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="favicon.png">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="favicon.png">
-  <link rel="stylesheet" href="css/style.css?v=92">
+  <link rel="stylesheet" href="css/style.css?v=93">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="openpathogen">
   <meta property="og:title" content="Using openpathogen with AI and agents">
@@ -78,7 +78,8 @@
         <a class="no-arrow" href="#notes">Notes</a>
       </nav>
 
-      <p>Clinical and veterinary FASTQ files are often hundreds of megabytes or larger and can contain human or host DNA, so uploading them to an AI chat usually isn't an option. openpathogen screens the reads on your own computer (with optional human read removal via Deacon) and produces a short summary (usually 5–25 KB) with no raw reads and no local file paths.</p>
+      <p>Language models don't read raw FASTQ or FASTA files directly. They can't align sequencing reads or check gene coverage and mutations on their own, so they always rely on bioinformatics tools to produce results they can interpret.</p>
+      <p>Even with coding agents that can run command-line tools for you, giving an AI control over clinical or unpublished sequencing files isn't always allowed (and the model never really reads those files anyway). If you can't or prefer not to give an AI access to your files, you can screen the reads yourself in your browser and copy a short summary (usually 5–25 KB, with no raw reads and no local file paths) into ChatGPT, Claude, or Gemini. And if you do use a local coding agent or MCP app, it can run the same WebAssembly tools on your computer and only pass that checked summary back to the model.</p>
     </section>
 
     <section id="browser-ai">
