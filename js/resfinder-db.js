@@ -1,6 +1,13 @@
 let phenotypesMap = null;
 let phenotypesPromise = null;
 
+export function setPhenotypesText(text) {
+  phenotypesMap = parsePhenotypes(String(text || ''));
+  nameIndex = null;
+  phenotypesPromise = Promise.resolve(phenotypesMap);
+  return phenotypesMap;
+}
+
 export async function loadPhenotypesDB() {
   if (phenotypesMap) return phenotypesMap;
   if (phenotypesPromise) return phenotypesPromise;

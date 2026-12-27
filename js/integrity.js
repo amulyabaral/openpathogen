@@ -96,6 +96,14 @@ export function isPinned(path) {
   return Object.prototype.hasOwnProperty.call(PINNED_SHA256, path);
 }
 
+export function getPinnedHash(path) {
+  return PINNED_SHA256[path] || null;
+}
+
+export function getPinnedHashes() {
+  return { ...PINNED_SHA256 };
+}
+
 export async function sha256Hex(bytes) {
   if (!crypto?.subtle) {
     throw new Error('integrity checks need a secure context (https or localhost)');

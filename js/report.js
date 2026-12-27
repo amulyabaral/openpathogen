@@ -31,6 +31,7 @@ import { classifyResult, partialPhrase } from './hits.js';
 import { mapstatOf } from './evidence.js';
 import { pointfinderSpecies, mutationLabel, listedAt, POINTFINDER_COVERS, POINT_CALL } from './pointfinder.js';
 import { lookupGeneContext, describeGeneContext, ARGJACENT_VERSION } from './argjacent.js';
+import { buildAiDossier } from './dossier.js';
 
 const AMR_DBS = new Set(['resfinder', 'card_homolog']);
 export const DB_NAMES = { resfinder: 'ResFinder 2.7.0', card_homolog: 'CARD 4.0.1', vfdb_core: 'VFDB set A' };
@@ -966,7 +967,28 @@ export function mountReport(el, ctx) {
     ctx.onCsv('cabbage_predictions.csv', lines.join('\n') + '\n');
   }
 
-  return { setSpecies, setContext, setNerdMode, getGeneInfo, getTableAbundance: () => computeDerived().tableAbundance };
+  function getDossier() {
+    return buildAiDossier({
+      results: ctx.results,
+      readType: ctx.readType,
+      inputNames: ctx.inputNames,
+      sampleName: ctx.sampleName,
+      thresholds: ctx.thresholds,
+      species: st.species,
+      standard: st.standard,
+      assoc: st.assoc,
+      cabbageRelease: st.release,
+      qc: ctx.qcRaw || null,
+      qcSummary: ctx.qcSummary || null,
+      qcVerdict: ctx.qc || null,
+      host: ctx.host || null,
+      context: st.context,
+      pointRun: ctx.pointRun || null,
+      version: ctx.version || 'dev',
+    });
+  }
+
+  return { setSpecies, setContext, setNerdMode, getGeneInfo, getDossier, getTableAbundance: () => computeDerived().tableAbundance };
 }
 
 function contextFact(c) {

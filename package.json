@@ -1,0 +1,86 @@
+{
+  "name": "openpathogen",
+  "version": "1.0.0",
+  "description": "Privacy-preserving, deterministic antimicrobial resistance, point-mutation, virulence, and flanking-context profiling from sequencing reads via WebAssembly — CLI, SDK, and local MCP server.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Amulya Baral <amulya.baral@nmbu.no>",
+  "homepage": "https://openpathogen.org",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/amulyabaral/openpathogen.git"
+  },
+  "keywords": [
+    "bioinformatics",
+    "amr",
+    "antimicrobial-resistance",
+    "kma",
+    "resfinder",
+    "pointfinder",
+    "card",
+    "vfdb",
+    "cabbage",
+    "argjacent",
+    "deacon",
+    "fastp",
+    "webassembly",
+    "wasm",
+    "mcp",
+    "model-context-protocol",
+    "ai-agent",
+    "hamronization"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "openpathogen": "./bin/openpathogen.js",
+    "openpathogen-mcp": "./bin/openpathogen-mcp.js"
+  },
+  "exports": {
+    ".": "./node/index.js",
+    "./dossier": "./js/dossier.js",
+    "./mcp": "./node/mcp-server.js"
+  },
+  "files": [
+    "bin/",
+    "node/",
+    "js/",
+    "resfinder_db/phenotypes.txt",
+    "databases/cabbage/manifest.json",
+    "databases/pointfinder/manifest.json",
+    "databases/flank_annot/manifest.json",
+    "kma/kma.js",
+    "kma/kma.wasm",
+    "kma/kma32.js",
+    "kma/kma32.wasm",
+    "kma/package.json",
+    "fastp/fastp.js",
+    "fastp/fastp.wasm",
+    "fastp/fastp32.js",
+    "fastp/fastp32.wasm",
+    "fastp/package.json",
+    "deacon/deacon_wasm.js",
+    "deacon/deacon_wasm_bg.wasm",
+    "argjacent/argjacent.js",
+    "argjacent/argjacent.wasm",
+    "argjacent/argjacent32.js",
+    "argjacent/argjacent32.wasm",
+    "argjacent/package.json",
+    "prodigal/prodigal.js",
+    "prodigal/prodigal.wasm",
+    "prodigal/package.json",
+    "annotator/annotator.js",
+    "annotator/annotator.wasm",
+    "annotator/package.json",
+    "SKILL.md",
+    "llms.txt",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "scripts": {
+    "cli": "node ./bin/openpathogen.js",
+    "mcp": "node ./bin/openpathogen-mcp.js"
+  }
+}

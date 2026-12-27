@@ -56,6 +56,26 @@ Each database downloads once from `data.openpathogen.org` (Cloudflare R2; archiv
 
 All gene hits and PointFinder mutations can be exported in [PHA4GE hAMRonization](https://github.com/pha4ge/hAMRonization) format (TSV on the results page, or TSV and JSON in the ZIP) to combine with other AMR tools using `hamronize summarize`.
 
+### AI Dossier, CLI & Local MCP Server
+
+openpathogen is designed to pair cleanly with AI assistants and coding agents while keeping raw sequencing reads 100% local:
+
+- **In the browser (Layer 1):** Click **Copy for AI** on the results page to copy a compact, de-identified Markdown dossier (zero raw reads or host DNA) containing read-level audit flags, CABBAGE empirical resistance rates, PointFinder undetermined loci, ARGjacent ±10 kb MGE/plasmid context, and interpretation guardrails—ready to paste into ChatGPT, Claude, or Gemini. Full `ai_dossier.json` and `ai_dossier.md` are also bundled in the ZIP, and public runs support deep links such as `https://openpathogen.org/?run=SRR10341524&species=Staphylococcus+aureus&dbs=resfinder,pointfinder&context=1&autorun=1` (documented in [llms.txt](llms.txt)).
+- **Headless Node.js CLI & Agent Skill (Layer 2):** Runs the exact same WebAssembly engines and SHA-256-pinned databases locally via Node.js ≥ 20 (zero Conda/Docker/compiler setup, zero external npm dependencies):
+  ```bash
+  # Profile local paired-end reads → structured AI Dossier JSON
+  npx -y openpathogen run sample_1.fastq.gz sample_2.fastq.gz \
+    --species "Klebsiella pneumoniae" --deplete-host --context --format dossier-json
+
+  # Instant CABBAGE empirical resistance-rate lookup (no FASTQ needed)
+  npx -y openpathogen cabbage --species "Staphylococcus aureus" --gene mecA
+
+  # Standalone local human read removal (Deacon panhuman-1)
+  npx -y openpathogen deplete swab_1.fastq.gz swab_2.fastq.gz --out-dir ./clean
+  ```
+  Agent instructions and scientific guardrails are in [SKILL.md](SKILL.md).
+- **Local MCP Server (Layer 3):** Add `npx -y openpathogen mcp` (or `openpathogen-mcp`) to Claude Desktop, Cursor, or any Model Context Protocol host to expose `profile_reads`, `inspect_gene_evidence`, `deplete_host_reads`, `lookup_cabbage_phenotype`, `list_databases`, and `generate_web_link` over local stdio.
+
 ## FAQ
 
 ### Is my sequencing data uploaded anywhere?

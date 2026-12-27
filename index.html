@@ -550,8 +550,10 @@
 
           <div class="res-foot" id="res-foot">
             <button class="btn btn-primary" id="btn-print" type="button"><span class="seg-long">Print / save PDF</span><span class="seg-short">Save PDF</span></button>
+            <button class="btn" id="btn-copy-ai" type="button" title="Copy a compact, de-identified Markdown dossier (zero raw reads or host DNA) ready to paste into ChatGPT, Claude, Gemini, or any AI agent."><span class="seg-long">Copy for AI</span><span class="seg-short">Copy AI</span></button>
+            <button class="btn res-nerd-only" id="btn-dossier-json" type="button" title="Download the structured, de-identified AI Dossier (JSON) with read-level audit flags, CABBAGE empirical rates, ARGjacent flanking context, and SHA-256 database pins."><span class="seg-long">AI dossier (JSON)</span><span class="seg-short">AI JSON</span></button>
             <button class="btn res-nerd-only" id="btn-hamr" type="button" title="Every gene hit in the PHA4GE hAMRonization format (TSV), which combines with other AMR tools' results, for example with hamronize summarize."><span class="seg-long">hAMRonization (TSV)</span><span class="seg-short">hAMRonization</span></button>
-            <button class="btn" id="btn-zip" type="button" title="The KMA output files per database, the hAMRonization report (TSV and JSON), the fastp, Deacon, and ARGjacent outputs, the CABBAGE rates as CSV, and the run log."><span class="seg-long">Raw output (ZIP)</span><span class="seg-short">Raw ZIP</span></button>
+            <button class="btn" id="btn-zip" type="button" title="The KMA output files per database, the AI Dossier (JSON and Markdown), the hAMRonization report (TSV and JSON), the fastp, Deacon, and ARGjacent outputs, the CABBAGE rates as CSV, and the run log."><span class="seg-long">Raw output (ZIP)</span><span class="seg-short">Raw ZIP</span></button>
           </div>
         </section>
       </div>
@@ -563,7 +565,7 @@
 </div>
 
 <script src="js/vendor/fflate.min.js"></script>
-  <script type="module" src="js/app.js?v=88"></script>
+  <script type="module" src="js/app.js?v=89"></script>
 
 </body>
 </html>

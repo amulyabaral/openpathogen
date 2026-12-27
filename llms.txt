@@ -1,0 +1,85 @@
+# openpathogen
+
+> Privacy-preserving, deterministic antimicrobial resistance (AMR), chromosomal point-mutation, virulence factor, and flanking genomic-context profiling from sequencing reads—running 100% locally via WebAssembly in the browser, Node.js CLI, or local MCP server. Zero raw reads are ever uploaded.
+
+- Web app: https://openpathogen.org/
+- About & methods: https://openpathogen.org/about.html
+- Source code (MIT): https://github.com/amulyabaral/openpathogen
+- Database CDN (SHA-256 pinned, Cloudflare R2): https://data.openpathogen.org/
+- Archival database indexes (Zenodo): https://zenodo.org/records/22102687
+
+## Core Capabilities
+
+- **Quality control & trimming:** fastp (WASM) for Illumina PE/SE trimming & stats, and Nanopore read stats.
+- **Local human read depletion:** Deacon 0.18.0 (`panhuman-1`, k=31, w=61) strips human DNA on-device before alignment.
+- **Read-level gene screening:** KMA 1.5.1 (WASM, byte-for-byte identical to native) against:
+  - ResFinder 2.7.0 (acquired AMR genes + phenotype table)
+  - CARD 4.0.1 (protein homolog model)
+  - VFDB Set A (experimentally verified bacterial virulence factors)
+  - PointFinder 4.2.0 (chromosomal resistance mutations for 10 species/genera: *Campylobacter*, *E. coli* / *Shigella*, *E. faecalis*, *E. faecium*, *H. pylori*, *K. pneumoniae* complex, *M. tuberculosis*, *N. gonorrhoeae*, *Salmonella*, *S. aureus*)
+- **Read-level evidence audit (`js/evidence.js`, `js/hits.js`):** Lander–Waterman coverage gap statistics, sister-allele read-splitting detection & pooling, premature stop-codon and frameshift truncation detection, mixed-base/heteroresistance tests, and low-depth contamination flags.
+- **Empirical phenotype calibration:** CABBAGE (Dickens et al., NAR 2026; 170,750 sequenced isolates / 1.7M lab susceptibility tests, CLSI 2025 & EUCAST 2025 breakpoints).
+- **Assembly-free flanking genomic context:** ARGjacent 0.6.0 (±10 kb certified flanks + GFA v1.0 graph) paired with a 3-layer annotator (minimap2 + Prodigal + ProtSearch + structural mobility motifs) for plasmids, replicons, transposons, insertion sequences, integrons, and chromosomal markers.
+- **Standardized outputs:** PHA4GE hAMRonization 1.3.1 (TSV & JSON) and de-identified AI Dossier (JSON & Markdown).
+
+## URL Deep Links (Web App)
+
+Generate one-click browser links for any public SRA/ENA run (`SRR…`, `ERR…`, `DRR…`):
+
+```
+https://openpathogen.org/?run=SRR10341524&species=Staphylococcus+aureus&dbs=resfinder,pointfinder&context=1&autorun=1
+```
+
+Supported query parameters:
+- `run` or `accession`: Public ENA/SRA run accession (`SRR…`, `ERR…`, `DRR…`, up to 1 GB/file).
+- `species`: Optional organism name (e.g., `Escherichia coli`, `Klebsiella pneumoniae`, `Staphylococcus aureus`).
+- `dbs`: Comma-separated list from `resfinder`, `card` (`card_homolog`), `vfdb` (`vfdb_core`), `pointfinder`, or `all`.
+- `qc`: `1` or `0` (enable/disable fastp).
+- `host`: `1` or `0` (enable/disable Deacon human read depletion).
+- `context`: `1` or `0` (enable/disable ARGjacent ±10 kb flanking context on paired-end runs).
+- `id` / `cov`: Integer 0–100 minimum identity and coverage cutoffs (default `90`).
+- `autorun`: `1` to start the run automatically after reads download.
+
+## CLI & Coding Agent Usage
+
+```bash
+# Screen local paired-end reads and output a compact, de-identified AI Dossier JSON
+npx -y openpathogen run sample_1.fastq.gz sample_2.fastq.gz \
+  --species "Klebsiella pneumoniae" --deplete-host --context --format dossier-json
+
+# Screen a public ENA/SRA accession directly
+npx -y openpathogen run --accession SRR10341524 --format dossier-md
+
+# Instant CABBAGE empirical resistance-rate lookup (no FASTQ required)
+npx -y openpathogen cabbage --species "Staphylococcus aureus" --gene mecA
+
+# Standalone local human read depletion with Deacon
+npx -y openpathogen deplete swab_1.fastq.gz swab_2.fastq.gz --out-dir ./clean
+```
+
+## Local MCP Server (Model Context Protocol)
+
+Run locally over stdio so FASTQ files never leave the user's machine:
+
+```json
+{
+  "mcpServers": {
+    "openpathogen": {
+      "command": "npx",
+      "args": ["-y", "openpathogen", "mcp"]
+    }
+  }
+}
+```
+
+MCP tools exposed:
+- `profile_reads`: End-to-end local profiling on FASTQ paths or SRA/ENA accession → verified AI Dossier JSON + `run_id`.
+- `inspect_gene_evidence`: Read-level coverage gaps, frameshifts, mixed bases, CABBAGE rows, and ARGjacent flanking features for any gene or mutation in a run.
+- `deplete_host_reads`: Local Deacon human read removal.
+- `lookup_cabbage_phenotype`: Instant empirical AST resistance lookup across 170,750 isolates.
+- `list_databases`: Inspect database versions, cache status, supported PointFinder species, and SHA-256 pins.
+- `generate_web_link`: Construct a deep link to `openpathogen.org` for visual inspection.
+
+## Agent Skill
+
+- Full domain instructions and interpretation guardrails: `SKILL.md` in https://github.com/amulyabaral/openpathogen

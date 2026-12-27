@@ -14,6 +14,7 @@ import {
 } from './comprehensive.js';
 import { HOST_INDEX, isHostIndexCached, loadHostIndex } from './host.js';
 import { hamronizeResults, toTsv as hamronizedTsv, toJson as hamronizedJson } from './hamronize.js';
+import { formatAiDossierMarkdown, formatAiDossierJson } from './dossier.js';
 import { classifyResult, partialPhrase } from './hits.js';
 import {
   pointfinderSpecies, loadPointFinderManifest, loadCatalogue, pointfinderDatabase, POINTFINDER_COVERS,
@@ -136,6 +137,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('res-back')?.addEventListener('click', () => goBack());
   document.getElementById('btn-nerd-mode')?.addEventListener('click', () => setNerdMode(!state.nerdMode));
   document.getElementById('btn-print')?.addEventListener('click', () => window.print());
+  document.getElementById('btn-copy-ai')?.addEventListener('click', copyAiDossier);
+  document.getElementById('btn-dossier-json')?.addEventListener('click', downloadAiDossierJson);
   document.getElementById('btn-zip')?.addEventListener('click', downloadZip);
   document.getElementById('btn-hamr')?.addEventListener('click', downloadHamronized);
   document.getElementById('btn-clear-cache')?.addEventListener('click', clearCachedData);
@@ -151,16 +154,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   const logToTerm = (msg, level) => term.push(msg, level);
   setLogCallback(logToTerm);
 
-  // Deep link: ?run=<accession> fetches that public run straight away, so a
-  // run can be shared or re-analyzed with a single URL.
-  const runParam = new URLSearchParams(location.search).get('run');
-  if (runParam && /^[ESD]RR\d+$/i.test(runParam.trim())) {
-    const input = document.getElementById('run-accession');
-    if (input) {
-      input.value = runParam.trim();
-      doFetchRun();
-    }
-  }
+  // Deep link parameters: ?run=<accession> (or ?accession=...) plus optional
+  // ?species=, ?dbs=resfinder,card,vfdb,pointfinder|all, ?qc=1|0, ?host=1|0,
+  // ?context=1|0, ?id=90, ?cov=90, ?autorun=1.
+  const deepLink = applyUrlParams();
+  registerAgentHooks();
 
   try {
     sweepStaleTmpRuns().catch(() => {});
@@ -169,6 +167,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     updateRunButton();
   } catch (err) {
     term.push('Init failed: ' + err.message, 'error');
+  }
+
+  if (deepLink.runAccession) {
+    const input = document.getElementById('run-accession');
+    if (input) {
+      input.value = deepLink.runAccession;
+      await doFetchRun({ speciesOverride: deepLink.speciesOverride });
+      if (deepLink.autorun && readsReady() && state.wasmReady && !state.running) {
+        pushNav('wizard', 'review', 'fwd');
+        doRun();
+      }
+    }
   }
 });
 
@@ -1702,7 +1712,7 @@ const PLATFORM_LABELS = {
   LS454: '454',
 };
 
-async function doFetchRun() {
+async function doFetchRun({ speciesOverride = null } = {}) {
   if (state.running || state.loadingReads) return;
   const input = document.getElementById('run-accession');
   const btn = document.getElementById('btn-fetch-run');
@@ -1731,7 +1741,11 @@ async function doFetchRun() {
     term.push(`Detected: ${[run.organism, kind, run.instrument].filter(Boolean).join(' · ')} (${formatBytes(run.totalBytes)})`, 'ok');
 
     setReadType(run.readType, `${kind[0].toUpperCase() + kind.slice(1)}, from the ENA run record.`);
-    setSpecies(await speciesFromOrganism(run.organism), true);
+    if (speciesOverride) {
+      setSpecies(speciesOverride, false);
+    } else {
+      setSpecies(await speciesFromOrganism(run.organism), true);
+    }
     showUploadNote('');
     if (run.listedLayout === 'paired' && run.layout !== 'paired' && run.readType !== 'nanopore') {
       term.push('ENA lists this run as paired-end, but its files are not an R1/R2 pair (_1 and _2), so it runs as single-end.', 'warn');
@@ -2074,11 +2088,14 @@ function renderComprehensive({ qc, qcHtml, qcReads, host, context, analysisFiles
   current.report = mountReport(area.querySelector('#report'), {
     results, readType, inputNames, sampleName, thresholds,
     qc: runQc ? { tone: verdict.tone, text: verdict.text } : null,
-    host: removeHost ? { stats: host?.stats || null, error: host?.error || null } : null,
+    qcRaw: runQc ? qc : null,
+    qcSummary: runQc ? metrics : null,
+    host: removeHost ? { stats: host?.stats || null, error: host?.error || null, seconds: host?.seconds ?? null } : null,
     context: context || null,
     species: state.species,
     nerdMode: state.nerdMode,
     pointRun,
+    version: APP_VERSION,
     onSpeciesChange: (text) => setSpecies(text, false),
     onAbundanceChange: (tableAbundance) => refreshTableAbundance(area, tableAbundance),
     onCsv: (name, text) => {
@@ -2137,8 +2154,199 @@ function downloadZip() {
       ? (info.data instanceof Uint8Array ? info.data : new Uint8Array(info.data))
       : enc.encode(info.data);
   }
+  const dossier = current.report?.getDossier?.();
+  if (dossier) {
+    zip['ai_dossier.json'] = enc.encode(formatAiDossierJson(dossier));
+    zip['ai_dossier.md'] = enc.encode(formatAiDossierMarkdown(dossier));
+  }
   zip['openpathogen_run.log'] = enc.encode(term.text());
   download(new Blob([window.fflate.zipSync(zip)], { type: 'application/zip' }), 'openpathogen_results.zip');
+}
+
+async function copyAiDossier() {
+  const dossier = current?.report?.getDossier?.();
+  if (!dossier) return;
+  const md = formatAiDossierMarkdown(dossier);
+  const btn = document.getElementById('btn-copy-ai');
+  let copied = false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(md);
+      copied = true;
+    }
+  } catch (_) { /* fall back below */ }
+  if (!copied) {
+    const ta = document.createElement('textarea');
+    ta.value = md;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { copied = document.execCommand('copy'); } catch (_) {}
+    ta.remove();
+  }
+  if (btn) {
+    const orig = btn.innerHTML;
+    btn.textContent = copied ? 'Copied for AI ✓' : 'Downloaded .md';
+    clearTimeout(btn._copyTimer);
+    btn._copyTimer = setTimeout(() => { btn.innerHTML = orig; }, 2200);
+  }
+  if (!copied) {
+    download(new Blob([md], { type: 'text/markdown;charset=utf-8' }), `${current.sampleName}_ai_dossier.md`);
+  }
+}
+
+function downloadAiDossierJson() {
+  const dossier = current?.report?.getDossier?.();
+  if (!dossier) return;
+  download(
+    new Blob([formatAiDossierJson(dossier)], { type: 'application/json;charset=utf-8' }),
+    `${current.sampleName}_ai_dossier.json`,
+  );
+}
+
+// Parse URL query parameters for shareable & AI-generated deep links.
+const DB_ALIASES = {
+  resfinder: 'resfinder',
+  card: 'card_homolog',
+  card_homolog: 'card_homolog',
+  vfdb: 'vfdb_core',
+  vfdb_core: 'vfdb_core',
+  pointfinder: 'pointfinder',
+};
+
+function parseBoolParam(v) {
+  if (v == null) return null;
+  const s = String(v).trim().toLowerCase();
+  if (s === '1' || s === 'true' || s === 'yes' || s === 'on') return true;
+  if (s === '0' || s === 'false' || s === 'no' || s === 'off') return false;
+  return null;
+}
+
+function applyUrlParams() {
+  const params = new URLSearchParams(location.search);
+  const rawAcc = (params.get('run') || params.get('accession') || '').trim();
+  const runAccession = /^[ESD]RR\d+$/i.test(rawAcc) ? rawAcc.toUpperCase() : null;
+  const speciesOverride = (params.get('species') || '').trim() || null;
+
+  const dbsParam = (params.get('dbs') || '').trim();
+  if (dbsParam) {
+    const tokens = dbsParam.toLowerCase().split(/[\s,]+/).filter(Boolean);
+    const next = new Set();
+    if (tokens.includes('all')) {
+      for (const k of ['resfinder', 'card_homolog', 'vfdb_core', 'pointfinder']) next.add(k);
+    } else {
+      for (const t of tokens) if (DB_ALIASES[t]) next.add(DB_ALIASES[t]);
+    }
+    if (next.size) {
+      state.selectedDbs = next;
+      document.querySelectorAll('#db-list input[type="checkbox"]').forEach((cb) => {
+        cb.checked = next.has(cb.value);
+      });
+      for (const k of next) downloadDb(k);
+    }
+  }
+
+  const qcFlag = parseBoolParam(params.get('qc') ?? params.get('fastp'));
+  if (qcFlag !== null) state.runFastp = qcFlag;
+  const hostFlag = parseBoolParam(params.get('host') ?? params.get('deplete'));
+  if (hostFlag !== null) {
+    state.removeHost = hostFlag;
+    if (hostFlag) downloadHostIndex();
+  }
+  const ctxFlag = parseBoolParam(params.get('context') ?? params.get('argjacent'));
+  if (ctxFlag !== null) state.runContext = ctxFlag;
+
+  const idNum = Number(params.get('id'));
+  if (params.has('id') && Number.isFinite(idNum)) {
+    const v = Math.max(0, Math.min(100, Math.round(idNum)));
+    const el = document.getElementById('slider-id');
+    const lbl = document.getElementById('slider-id-val');
+    if (el) el.value = String(v);
+    if (lbl) lbl.textContent = String(v);
+  }
+  const covNum = Number(params.get('cov'));
+  if (params.has('cov') && Number.isFinite(covNum)) {
+    const v = Math.max(0, Math.min(100, Math.round(covNum)));
+    const el = document.getElementById('slider-cov');
+    const lbl = document.getElementById('slider-cov-val');
+    if (el) el.value = String(v);
+    if (lbl) lbl.textContent = String(v);
+  }
+  if (speciesOverride) setSpecies(speciesOverride, false);
+  renderChoiceSteps();
+  updateThreshResetBtn?.();
+
+  return {
+    runAccession,
+    speciesOverride,
+    autorun: parseBoolParam(params.get('autorun')) === true,
+  };
+}
+
+// Programmatic & browser-agent surface (`window.openpathogen` + WebMCP when
+// `navigator.modelContext` is exposed by the host browser).
+function registerAgentHooks() {
+  const api = {
+    version: APP_VERSION,
+    getStatus: () => ({
+      wasmReady: state.wasmReady,
+      running: state.running,
+      loadingReads: state.loadingReads,
+      hasResults: Boolean(current?.report),
+      sampleName: current?.sampleName || null,
+      species: state.species || null,
+      selectedDbs: [...state.selectedDbs],
+    }),
+    getDossier: () => current?.report?.getDossier?.() || null,
+    getDossierMarkdown: () => {
+      const d = current?.report?.getDossier?.();
+      return d ? formatAiDossierMarkdown(d) : null;
+    },
+    getHamronizedTsv: () => current?.hamronizedTsv || null,
+    async loadAndRunAccession(accession, { species = null, autorun = true } = {}) {
+      const input = document.getElementById('run-accession');
+      if (!input) throw new Error('Run accession input not found.');
+      input.value = String(accession || '').trim();
+      await doFetchRun({ speciesOverride: species });
+      if (autorun && readsReady() && state.wasmReady && !state.running) {
+        pushNav('wizard', 'review', 'fwd');
+        await doRun();
+      }
+      return current?.report?.getDossier?.() || null;
+    },
+  };
+  window.openpathogen = api;
+
+  try {
+    const mc = navigator.modelContext;
+    if (mc && typeof mc.registerTool === 'function') {
+      mc.registerTool({
+        name: 'openpathogen_get_dossier',
+        description: 'Return the de-identified, evidence-audited AI Dossier JSON for the active OpenPathogen browser run.',
+        inputSchema: { type: 'object', properties: { format: { type: 'string', enum: ['json', 'markdown'] } } },
+        execute: async ({ format = 'json' } = {}) => {
+          const d = api.getDossier();
+          if (!d) return { error: 'No completed analysis in the current tab.' };
+          return format === 'markdown' ? { markdown: formatAiDossierMarkdown(d) } : d;
+        },
+      });
+      mc.registerTool({
+        name: 'openpathogen_profile_accession',
+        description: 'Fetch a public ENA/SRA run accession locally in the browser, run OpenPathogen AMR/virulence profiling, and return the AI Dossier JSON.',
+        inputSchema: {
+          type: 'object',
+          required: ['accession'],
+          properties: {
+            accession: { type: 'string', description: 'Public ENA/SRA run accession (SRR..., ERR..., DRR...)' },
+            species: { type: 'string', description: 'Optional species override for PointFinder & CABBAGE' },
+          },
+        },
+        execute: async ({ accession, species } = {}) => api.loadAndRunAccession(accession, { species: species || null, autorun: true }),
+      });
+    }
+  } catch (_) { /* WebMCP optional */ }
 }
 
 // The hAMRonized TSV on its own, named for the sample, so the files of
