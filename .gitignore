@@ -65,10 +65,13 @@ resfinder_db/antibiotic_classes.txt
 resfinder_db/phenotype_panels.txt
 *.crdownload
 
-# Paper & benchmark material kept local only
+# Paper, benchmark, and local research material kept local only
 /paper/
 /benchmark/
 /openpathogen_short_comms.md
+/reports/
+/research_notes/
+/kma_upstream.c
 
 # Cloudflare deployment — local machine only, not published. The
 # reproducibility scripts (fetch/build CABBAGE snapshots, pin hashes) are
