@@ -25,6 +25,7 @@ import {
   isFlankAnnotCached, preloadFlankAnnotDb, resetFlankAnnotWorker,
 } from './flank-annotator.js';
 import { sweepStaleTmpRuns, acquireTmpRun, acquireWakeLock } from './opfs-tmp.js';
+import { setLogoRunning } from './logo-anim.js';
 
 // This build, for the hAMRonization analysis_software_version: the ?v= of
 // app.js in index.html, bumped with every deploy.
@@ -1594,9 +1595,9 @@ function fmtCount(n) {
   return n == null ? '—' : Number(n).toLocaleString('en-US');
 }
 
-// Show a running indicator (spinner in the run button + indeterminate progress
-// bar) so it's clear the job is working. The analysis itself runs in a Web
-// Worker, so these animations keep ticking while KMA crunches.
+// Show the fluid openpathogen mark in the status bar, navbar, and favicon
+// while a run is active. The analysis itself runs in Web Workers, so the
+// animation stays smooth while KMA/fastp/Deacon/ARGjacent crunch.
 function setRunning(on) {
   const btn = document.getElementById('btn-run');
   const status = document.getElementById('run-status');
@@ -1605,12 +1606,13 @@ function setRunning(on) {
   const fetchBtn = document.getElementById('btn-fetch-run');
   if (fetchBtn) fetchBtn.disabled = on;
   if (on) {
-    btn.innerHTML = '<span class="spinner"></span>Running…';
+    btn.textContent = 'Running';
     status.hidden = false;
   } else {
     btn.textContent = 'Run';
     status.hidden = true;
   }
+  setLogoRunning(on);
 }
 
 // ── Gene tables ──
@@ -1748,6 +1750,7 @@ function bindArgjacentCard(area) {
       if (!files[0] || !files[1]) return;
       runBtn.disabled = true;
       runBtn.innerHTML = '<span class="spinner"></span>Running ARGjacent…';
+      setLogoRunning(true);
       let wakeLock = null;
       const createdTmp = !activeTmpRun;
       try {
@@ -1772,6 +1775,7 @@ function bindArgjacentCard(area) {
         term.push('ARGjacent error: ' + err.message, 'error');
         expandLogs();
       } finally {
+        setLogoRunning(false);
         if (createdTmp) releaseActiveTmpRun();
         try { await wakeLock?.release(); } catch (_) {}
       }

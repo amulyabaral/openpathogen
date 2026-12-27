@@ -20,7 +20,7 @@
  * Content-Security-Policy.
  */
 
-const VERSION = '2026-12-05f';
+const VERSION = '2026-12-27a';
 const CACHE = 'openpathogen-' + VERSION;
 const REPORTS = 'openpathogen-reports';
 
@@ -41,14 +41,14 @@ function hasMemory64() {
 // competing with the ResFinder index on first visit.
 const MEM64 = hasMemory64();
 const PRECACHE = [
-  './', 'index.html', 'about.html', 'css/style.css', 'favicon.png', 'openpathogen_logo.png',
+  './', 'index.html', 'about.html', 'css/style.css', 'favicon.svg', 'favicon.png', 'openpathogen_logo.png',
   'resfinder_db/phenotypes.txt', 'databases/cabbage/manifest.json', 'databases/flank_annot/manifest.json',
   'js/aln-check.js', 'js/antibiotic-classes.js', 'js/app.js', 'js/argjacent-runner.worker.js',
   'js/argjacent-verify.js', 'js/argjacent.js', 'js/assets.js', 'js/cabbage.js',
   'js/comprehensive.js', 'js/db.js', 'js/deacon-runner.worker.js', 'js/engine.js', 'js/evidence.js',
   'js/fastp-runner.worker.js', 'js/fetch-run.js', 'js/flank-annotator.js', 'js/flank-annotator.worker.js',
   'js/flank-motifs.js', 'js/gene-view.js', 'js/genes.js', 'js/hamronize.js',
-  'js/hits.js', 'js/host.js', 'js/integrity.js', 'js/kma-runner.worker.js', 'js/opfs-tmp.js',
+  'js/hits.js', 'js/host.js', 'js/integrity.js', 'js/kma-runner.worker.js', 'js/logo-anim.js', 'js/opfs-tmp.js',
   'js/pointfinder.js', 'js/report.js', 'js/resfinder-db.js', 'js/thresholds.js', 'js/wasm-runtime.js',
   'js/worker-io.js', 'js/vendor/fflate.min.js',
   'kma/kma32.js', 'kma/kma32.wasm',
@@ -64,7 +64,7 @@ const PRECACHE = [
 // passed through untouched).
 const CACHED = ['index.html', 'about.html', 'css/', 'js/', 'kma/', 'fastp/', 'deacon/', 'argjacent/',
   'prodigal/', 'annotator/', 'resfinder_db/', 'databases/cabbage/manifest.json',
-  'databases/flank_annot/manifest.json', 'favicon.png', 'openpathogen_logo.png', 'og.png'];
+  'databases/flank_annot/manifest.json', 'favicon.svg', 'favicon.png', 'openpathogen_logo.png', 'og.png'];
 
 const REPORT_HEADERS = {
   'Content-Type': 'text/html; charset=utf-8',

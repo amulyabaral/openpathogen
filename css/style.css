@@ -43,7 +43,10 @@ input:focus-visible,select:focus-visible{outline-offset:0}
 
 .topbar{display:flex;align-items:center;gap:14px;padding:14px 24px;border-bottom:1px solid var(--border)}
 .brand{display:inline-flex;align-items:center;gap:10px;text-decoration:none}
-.brand-logo{height:24px}
+.brand-mark{display:inline-flex;align-items:center;width:44px;height:24px;overflow:hidden;flex-shrink:0;transition:width .3s cubic-bezier(.4,0,.2,1)}
+.brand-mark.is-running{width:62px}
+.brand-logo{display:block;height:24px;width:61.44px;flex-shrink:0;color:var(--ink)}
+@media (prefers-reduced-motion:reduce){.brand-mark{transition:none}}
 .brand-name{font-weight:600;font-size:var(--fs-md);letter-spacing:-0.02em}
 .brand-sub{font-size:var(--fs-sm);color:var(--muted);margin-left:14px;padding-left:14px;border-left:1px solid var(--border)}
 .topbar-nav{margin-left:auto;display:flex;align-items:center;gap:8px}
@@ -154,13 +157,11 @@ code{font-size:var(--fs-sm);border:1px solid var(--rule);border-radius:var(--r);
 .run-row .btn-primary{padding:9px 20px}
 .fetch-row .btn,.run-row .btn{flex-shrink:0}
 
-/* Running state: spinner in the button + indeterminate progress bar */
+/* Running state: inline fluid logo beside status text (plus button spinner for secondary actions) */
 .spinner{width:13px;height:13px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;animation:spin .7s linear infinite;flex-shrink:0}
 @keyframes spin{to{transform:rotate(360deg)}}
-.run-status{margin-top:16px;padding-top:16px;border-top:1px solid var(--rule);display:flex;flex-direction:column;gap:9px}
-.run-progress{height:3px;background:var(--rule);border-radius:var(--r);overflow:hidden;position:relative}
-.run-progress-bar{position:absolute;top:0;height:100%;width:35%;background:var(--ink);border-radius:var(--r);animation:indet 1.15s cubic-bezier(.4,0,.2,1) infinite}
-@keyframes indet{0%{left:-35%}100%{left:100%}}
+.run-status{margin-top:16px;padding-top:16px;border-top:1px solid var(--rule);display:flex;align-items:center;gap:12px}
+.run-logo{display:block;height:18px;width:62.3px;flex-shrink:0;color:var(--ink)}
 .run-status-text{font-size:var(--fs-sm);color:var(--muted)}
 
 .terminal-card{padding:0;overflow:hidden}
