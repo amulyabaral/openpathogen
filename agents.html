@@ -78,11 +78,7 @@
         <a class="no-arrow" href="#notes">Notes</a>
       </nav>
 
-      <ul class="tips">
-        <li>Clinical and veterinary FASTQ files are often hundreds of megabytes or larger and can contain human or host DNA, so uploading them to an AI chat usually isn't an option. openpathogen screens the reads on your own computer (with optional human read removal via Deacon) and produces a short summary (usually 5–25 KB) with no raw reads and no local file paths.</li>
-        <li>Every run goes through the same read-level checks as the web app: coverage gaps, early stop codons and frameshifts, split sister alleles, uncovered PointFinder positions, CABBAGE resistance rates (170,750 isolates and 1.7 million lab tests), and ARGjacent &plusmn;10 kb flanking context on paired-end data.</li>
-        <li>The CLI and MCP server run the exact same WebAssembly engines in Node.js (v20 or newer) on macOS, Linux, and Windows, without needing Conda, Docker, or a compiler. Databases only have to download once from <code>data.openpathogen.org</code>, get checked against pinned SHA-256 hashes, and stay cached locally.</li>
-      </ul>
+      <p>Clinical and veterinary FASTQ files are often hundreds of megabytes or larger and can contain human or host DNA, so uploading them to an AI chat usually isn't an option. openpathogen screens the reads on your own computer (with optional human read removal via Deacon) and produces a short summary (usually 5–25 KB) with no raw reads and no local file paths.</p>
     </section>
 
     <section id="browser-ai">

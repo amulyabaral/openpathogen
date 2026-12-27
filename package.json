@@ -1,6 +1,7 @@
 {
   "name": "openpathogen",
-  "version": "1.0.0",
+  "version": "1.0.1",
+  "mcpName": "io.github.amulyabaral/openpathogen",
   "description": "Privacy-preserving, deterministic antimicrobial resistance, point-mutation, virulence, and flanking-context profiling from sequencing reads via WebAssembly — CLI, SDK, and local MCP server.",
   "type": "module",
   "license": "MIT",
@@ -8,7 +9,7 @@
   "homepage": "https://openpathogen.org",
   "repository": {
     "type": "git",
-    "url": "https://github.com/amulyabaral/openpathogen.git"
+    "url": "git+https://github.com/amulyabaral/openpathogen.git"
   },
   "keywords": [
     "bioinformatics",
@@ -34,8 +35,8 @@
     "node": ">=20.0.0"
   },
   "bin": {
-    "openpathogen": "./bin/openpathogen.js",
-    "openpathogen-mcp": "./bin/openpathogen-mcp.js"
+    "openpathogen": "bin/openpathogen.js",
+    "openpathogen-mcp": "bin/openpathogen-mcp.js"
   },
   "exports": {
     ".": "./node/index.js",
